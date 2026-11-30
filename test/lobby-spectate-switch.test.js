@@ -12,8 +12,10 @@ const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 const ok = (r) => assert.deepEqual(r, { ok: true });
 
 function setup(t, mode = 'coop') {
+  let matchOptions;
+  class CapturingMatch extends StubMatch { constructor(opts) { super(opts); matchOptions = opts; } }
   const registry = new SessionRegistry();
-  const lobby = new Lobby({ registry, getData, MatchClass: StubMatch, log: quiet });
+  const lobby = new Lobby({ registry, getData, MatchClass: CapturingMatch, log: quiet });
   t.after(() => lobby.shutdown());
   const frames = new Map();
   const player = (name) => {
@@ -32,7 +34,7 @@ function setup(t, mode = 'coop') {
     ok(lobby.join(session, { code: room.code }));
     return session;
   };
-  return { lobby, room, host, player, join, frames };
+  return { lobby, room, host, player, join, frames, matchOptions: () => matchOptions };
 }
 
 test('a player switches in place, retries idempotently and sits back with saved settings but not ready', (t) => {
@@ -77,41 +79,30 @@ test('the host becomes a spectator, hands over to a connected human, and does no
   assert.equal(room.seatOf(host.playerId).ready, false);
 });
 
-test('a lone human, including one with AI teammates, cannot leave only spectators in the room', (t) => {
-  const { lobby, room, host, player } = setup(t);
+test('the last seated human can open a battle vacancy and sit back down', (t) => {
+  const { lobby, room, host } = setup(t);
   ok(lobby.addBot(host));
-  ok(lobby.spectate(player('Watcher'), { code: room.code }));
-  const refused = lobby.spectate(host, { code: room.code });
-  assert.equal(refused.error, ERR.NOT_READY);
-  assert.equal(refused.detail, 'at least one player must remain seated');
-  assert.ok(room.seatOf(host.playerId));
+  ok(lobby.spectate(host, { code: room.code }));
+  assert.equal(room.seatOf(host.playerId), null);
+  assert.equal(room.seats[0], null);
   assert.equal(room.hostId, host.playerId);
   assert.equal(room.spectators.length, 1);
-});
-
-test('a disconnected guest is not a successor: the seat and the host stay', (t) => {
-  const { lobby, room, host, join } = setup(t);
-  const offline = join('Offline');
-  offline.connected = room.seatOf(offline.playerId).connected = false;
-  const refused = lobby.spectate(host, { code: room.code });
-  assert.equal(refused.error, ERR.NOT_READY);
-  assert.equal(refused.detail, 'at least one player must remain seated');
-  assert.equal(room.hostId, host.playerId);
-  assert.equal(room.seatOf(host.playerId).playerId, host.playerId);
-  assert.equal(room.seatOf(offline.playerId).playerId, offline.playerId);
+  assert.equal(lobby.start(host).error, ERR.BAD_MSG);
+  ok(lobby.join(host, { code: room.code }));
   assert.equal(room.spectators.length, 0);
+  assert.equal(room.seatOf(host.playerId).seat, 0);
+  assert.equal(lobby.rooms.get(room.code), room);
 });
 
-test('a guest cannot switch when the host is the only other human and is disconnected', (t) => {
+test('a disconnected player gives way to a connected spectator host', (t) => {
   const { lobby, room, host, join } = setup(t);
   const guest = join('Guest');
   host.connected = room.seatOf(host.playerId).connected = false;
-  const refused = lobby.spectate(guest, { code: room.code });
-  assert.equal(refused.error, ERR.NOT_READY);
-  assert.equal(refused.detail, 'at least one player must remain seated');
-  assert.equal(room.hostId, host.playerId);
-  assert.equal(room.seatOf(guest.playerId).playerId, guest.playerId);
-  assert.equal(room.spectators.length, 0);
+  ok(lobby.spectate(guest, { code: room.code }));
+  assert.equal(room.hostId, guest.playerId);
+  assert.equal(room.seatOf(guest.playerId), null);
+  assert.equal(room.seatOf(host.playerId).connected, false);
+  assert.equal(room.spectators.length, 1);
 });
 
 test('full spectator seats refuse a role change without freeing the player seat', (t) => {
@@ -155,14 +146,52 @@ test('the spectate button and the error text use the same online-human and full-
   const seat = (id, connected) => ({ playerId: id, isBot: false, connected, ready: false });
   const facts = (humans, spectators = []) => ({ humans, spectators, mine: humans[0] });
   const room = { mode: 'coop', inMatch: false, hostId: 'h' };
-  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', false)]), 'h'), '至少保留一名参赛博士');
-  assert.equal(spectateSwitchReason(room, facts([seat('h', true)]), 'h'), '至少保留一名参赛博士');
-  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', true)]), 'h'), '');
-  assert.equal(spectateSwitchReason({ ...room, inMatch: true }, facts([seat('h', true), seat('g', true)]), 'h'), '模拟已开始');
-  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', true)], [{ playerId: 's1' }, { playerId: 's2' }]), 'h'), '观战席已满');
+  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', false)])), '');
+  assert.equal(spectateSwitchReason(room, facts([seat('h', true)])), '');
+  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', true)])), '');
+  assert.equal(spectateSwitchReason({ ...room, inMatch: true }, facts([seat('h', true), seat('g', true)])), '模拟已开始');
+  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', true)], [{ playerId: 's1' }, { playerId: 's2' }])), '观战席已满');
   assert.equal(describeError({ code: ERR.NOT_READY, detail: 'at least one player must remain seated' }), '至少保留一名参赛博士');
   assert.equal(describeError({ code: ERR.ROOM_FULL, detail: 'no free spectator seat' }), '观战席已满');
   assert.equal(describeError({ code: ERR.ROOM_FULL, detail: 'solo room' }), '房间已满');
   assert.equal(describeError({ code: ERR.NOT_READY }), '仍有玩家未就绪');
   assert.equal(describeError({ code: ERR.ROOM_FULL }), '房间已满');
+});
+
+test('two spectators launch four independently configured AI seats', (t) => {
+  const { lobby, room, host: creator, join, player, matchOptions } = setup(t);
+  const guest = join('Guest');
+  const host = creator;
+  ok(lobby.spectate(host, { code: room.code }));
+  assert.equal(room.hostId, guest.playerId);
+  ok(lobby.spectate(guest, { code: room.code }));
+  assert.equal(room.seats.filter(Boolean).length, 0);
+  assert.equal(room.hostId, host.playerId);
+  for (let seat = 0; seat < 4; seat++) ok(lobby.addBot(host));
+  assert.equal(room.seatOf(host.playerId), null);
+  assert.equal(room.seatOf(guest.playerId), null);
+  assert.deepEqual(room.spectators.map(s => s.playerId), [host.playerId, guest.playerId]);
+  assert.equal(lobby.spectate(player('Third'), { code: room.code }).error, ERR.ROOM_FULL);
+  assert.equal(lobby.setBotStrategy(guest, { seat: 1, strategy: 'adaptive' }).error, ERR.NOT_HOST);
+  assert.equal(lobby.setBotStrategy(host, { seat: 1, strategy: 'external' }).error, ERR.BAD_TARGET);
+  ok(lobby.setBotStrategy(host, { seat: 1, strategy: 'adaptive' }));
+  ok(lobby.setBotStrategy(host, { seat: 2, strategy: 'ioleta' }));
+  ok(lobby.setBotForecast(host, { on: false }));
+  assert.equal(lobby.setBotOpInterval(guest, { ms: 250 }).error, ERR.NOT_HOST);
+  assert.equal(lobby.setBotOpInterval(host, { ms: 123 }).error, ERR.BAD_TARGET);
+  ok(lobby.setBotOpInterval(host, { ms: 250 }));
+  assert.equal(room.toState().botOpInterval, 250);
+  assert.equal(room.toState().botForecast, false);
+  assert.equal(room.toState().seats[2].botStrategy, 'ioleta');
+  ok(lobby.start(host));
+  assert.deepEqual(matchOptions().botStrategySeats, { 0: 'legacy', 1: 'adaptive', 2: 'ioleta', 3: 'legacy' });
+  assert.equal(matchOptions().botForecastEnabled, false);
+  assert.equal(matchOptions().botOpInterval, 250);
+  assert.ok(matchOptions().seats.every(s => s.isBot));
+  assert.deepEqual(matchOptions().spectators, [host.playerId, guest.playerId]);
+  lobby.removeMember(room, host.playerId);
+  assert.equal(room.hostId, guest.playerId);
+  assert.equal(lobby.rooms.get(room.code), room);
+  lobby.removeMember(room, guest.playerId);
+  assert.equal(lobby.rooms.has(room.code), false);
 });

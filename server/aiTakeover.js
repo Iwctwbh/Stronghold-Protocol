@@ -184,6 +184,7 @@ function afterReconcile(lobby, room, rec) {
 
 export function aiTakeover(lobby, session, msg) {
   const room = lobby.roomOf(session);
+  if (room?.aiSpectator) return fail('AI handover requires a seated human');
   if (hostView(room)) return aiTakeoverOnHost(lobby, session, room, msg);
   if (room && reconcileAiTakeover(lobby, room)) lobby.broadcastState(room);
   return aiTakeoverInProcess(lobby, session, msg);

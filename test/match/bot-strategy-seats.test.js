@@ -6,6 +6,8 @@ import { LEGACY_BOT, defineBotStrategy } from '../../server/match/botStrategyCon
 import { getBotStrategy, getBotStrategySeats } from '../../server/match/botStrategies.js';
 import { replayTestMatch, decodeTestTrace } from '../../server/match/testReplay.js';
 import { makeMatch, checkInvariants, giveItem, DATA } from './harness.js';
+import { getVersionData } from '../../server/data.js';
+const REGULATION = 'act3autochess@V3_1';
 import { FakeBattle } from './fakeBattle.js';
 
 const ENV = ['SP_BOT_STRATEGY', 'SP_BOT_STRATEGY_SEATS'];
@@ -166,4 +168,70 @@ test('one external seat creates the one external host; only that seat asks it, w
     assert.deepEqual([...new Set(seats)], [1], JSON.stringify(externalAI));
     assert.deepEqual([...m.externalAI.states.keys()].map((id) => m.players.get(id).seat), asked);
   }
+});
+
+test('every spectator must ready during prep before an AI battle starts', (t) => {
+  cleanEnv(t);
+  const h = bots({ data: getVersionData(REGULATION), difficulty: 'ABYSS', bots: 4, modeId: 'mode_multi_abyss',
+    spectators: ['host', 'friend'], hostId: 'host', manualRounds: true, botForecastEnabled: false });
+  const { m } = h;
+  t.after(() => m.dispose());
+  m.clientCombat = false;
+  const ready = (id, round, on = true) => m.handle(id, { t: 'g.spectatorReady', round, on });
+  h.start();
+  assert.ok(h.run(() => m.phase === 'PREP'));
+  assert.equal(m.round, 1);
+  assert.equal(ready('host', 1).error, 'WRONG_PHASE');
+  assert.ok(h.run(() => m.publicView().roundReady?.round === 1));
+  assert.equal(m.deadline, 0);
+  assert.ok(m.order.every(ps => ps.ready));
+  const events = m.publicView().botOps.events;
+  assert.equal(events.filter(e => e.kind === 'band').length, 4);
+  assert.equal(events.filter(e => e.kind === 'shop').length, 4);
+  assert.ok(events.some(e => e.kind === 'buy' && e.id));
+  assert.equal(ready('host', 2).error, 'BAD_TARGET');
+  assert.equal(ready('host', 1).ok, true);
+  assert.equal(m.phase, 'PREP');
+  assert.equal(ready('host', 1, false).ok, true);
+  assert.equal(ready('friend', 1).ok, true);
+  assert.equal(m.phase, 'PREP');
+  assert.deepEqual(m.publicView().roundReady.ready, ['friend']);
+  assert.equal(ready('host', 1).ok, true);
+  assert.ok(h.run(() => m.phase === 'COMBAT'));
+  assert.equal(ready('host', 1).error, 'WRONG_PHASE');
+
+  assert.ok(h.run(() => m.publicView().roundReady?.round === 2));
+  assert.equal(m.phase, 'PREP');
+  assert.equal(m.round, 2);
+  assert.deepEqual(m.publicView().botOps.history, [{ round: 1, events }]);
+  assert.equal(ready('host', 2).ok, true);
+  m.removeSpectator('friend');
+  assert.deepEqual(m.publicView().roundReady, { round: 2, ready: [], total: 1 });
+  assert.equal(ready('host', 2).ok, true);
+  assert.ok(h.run(() => m.phase === 'COMBAT'));
+  assert.equal(m.publicView().roundReady, undefined);
+  assert.ok(h.run(() => m.publicView().roundReady?.round === 3));
+  assert.deepEqual(m.publicView().botOps.history.map(r => r.round), [1, 2]);
+  assert.deepEqual(m.publicView().botOps.history[0].events, events);
+  m.finish({ victory: false });
+  assert.deepEqual(m.lastResultMsg.botOpsExport.rounds.map(r => r.round), [1, 2, 3]);
+  assert.deepEqual(m.lastResultMsg.botOpsExport.rounds[0].events, events);
+  assert.deepEqual(h.logs.error, []);
+});
+
+test('changing observer playback interval preserves AI actions and RNG state', (t) => {
+  cleanEnv(t);
+  const trace = (botOpInterval) => {
+    const h = bots({ data: getVersionData(REGULATION), difficulty: 'ABYSS', bots: 4, modeId: 'mode_multi_abyss',
+      spectators: ['host'], manualRounds: true, botForecastEnabled: false, botOpInterval });
+    const { m } = h;
+    t.after(() => m.dispose());
+    m.clientCombat = false;
+    h.start();
+    assert.ok(h.run(() => m.publicView().roundReady?.round === 1));
+    const log = m.publicView().botOps;
+    assert.equal(log.interval, botOpInterval);
+    return { events: log.events, players: m.order.map(ps => ps.privateView()), meta: m.rngMeta.state(), bots: m.rngBots.state() };
+  };
+  assert.deepEqual(trace(0), trace(500));
 });

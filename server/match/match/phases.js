@@ -250,6 +250,7 @@ export class MatchPhases {
     if (dedupe && this.bandTaken(id, ps.playerId)) id = this.gd.bandIds().find((b) => !this.bandTaken(b, ps.playerId)) || id;
     d.picks[ps.playerId] = id;
     ps.bandId = id;
+    this.logBotOperation(ps, 'band', { id });
     // the strategy's starting LP is a living seat's: one gone before its pick (its turn is the AI's) keeps the 0 it left
     // with (_quit), in m.public and the result as well (§37.65)
     if (ps.alive) ps.lp = this.gd.startLp(id);
@@ -439,6 +440,7 @@ export class MatchPhases {
 
   _startRoundAfterOffers(r) {
     this.phase = PHASE.ROUND_START;
+    if (r > 1 && this.botOps) this.botOpsHistory.push({ round: this.round, events: this.botOps.splice(0) });
     this.round = r;
     this.fields = [];
     this.watchers.clear();

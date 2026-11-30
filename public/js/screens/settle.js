@@ -551,6 +551,17 @@ function TeamCard({ p, i, gd, self, victory, raw }) {
   </article>`;
 }
 
+function downloadBotOps(log) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(log, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = ['stronghold-ai', log.roomCode, Date.now()].filter(Boolean).join('-') + '.json';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 function TeamPage({ r, res, gd, myId, at: when, content, backLabel, onBack, onDetail, version = null }) {
   const rounds = useCountUp(r.roundsPassed, { ms: 900, delay: 450 });
   const backRef = useRef(null);
@@ -566,6 +577,10 @@ function TeamPage({ r, res, gd, myId, at: when, content, backLabel, onBack, onDe
     <div class="steam__bg" aria-hidden="true"><${Sprite} k=${`settle/settlemen_teamshow_${bg}`} /></div>
     <div class="settle__stage">
       <${Logo} />
+      ${res?.botOpsExport ? html`<button type="button" class="sbtn sbtn--ghost steam__export" data-testid="export-bot-ops"
+        onClick=${() => downloadBotOps(res.botOpsExport)}>
+        <${SettleButtonArt} ghost=${true} /><span>${t('导出 AI 操作日志')}</span>
+      </button>` : null}
       <div class="steam__cards" style=${`--n:${r.players.length}`}>
         ${r.players.length ? r.players.map((p, i) => html`<${TeamCard} key=${p.playerId} p=${p} i=${i} gd=${gd} self=${p.playerId === myId} victory=${r.victory} raw=${rawOf(p.playerId)} />`)
           : html`<p class="steam__none">${t('暂无结算数据')}</p>`}

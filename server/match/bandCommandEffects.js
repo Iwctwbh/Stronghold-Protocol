@@ -101,7 +101,7 @@ export function commandPlan(ps, skill, target, ctx) {
         const count = p.count ?? ps.gd.shopSlots(ps.shop.level).chess, ids = [];
         for (let i = 0; i < count; i++) { const id = ctx.rollChess(opts); if (id) ids.push(id); }
         if (b.key === 'skill_refresh_shop_high_tier' && ids.length < count) return null;
-        return { apply: () => {
+        return { refreshesShop: true, apply: () => {
           ps.rollShop();
           const slots = slotsOf(ps);
           ids.forEach((id, i) => { if (slots[i] !== undefined) replace(ps, ctx, slots[i], id); });
@@ -111,7 +111,7 @@ export function commandPlan(ps, skill, target, ctx) {
       case 'skill_change_shop_equip': {
         const i = ps.shop.layout?.chess ?? ps.gd.shopSlots(ps.shop.level).chess;
         const id = ctx.rollItem({ maxTier: ps.shop.level, exclude: [ps.shop.slots[i]?.id].filter(Boolean) });
-        return id ? { apply: () => ctx.setShopSlot(i, { kind: 'item', id, frozen: ps.shop.frozen }) } : null;
+        return id ? { refreshesShop: true, apply: () => ctx.setShopSlot(i, { kind: 'item', id, frozen: ps.shop.frozen }) } : null;
       }
       case 'skill_mark_shop_equip_tag': {
         const itemId = slot.id;
