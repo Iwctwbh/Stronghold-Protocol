@@ -465,3 +465,19 @@ describe('§20.15 the popup of a card\'s bond chip: the UNIT owner\'s bond (a sh
     assert.deepEqual([pop2.self, pop2.name, pop2.entry.layers], [true, null, 12]);
   });
 });
+
+
+test('watched AI logs keep both refreshed shops, with purchases marked on the corresponding shelf in order', async () => {
+  const { botOpRows } = await import('../../public/js/ui/botOps.js');
+  const first = { n: 10, seat: 1, kind: 'refresh', slots: [{ id: 'a' }, { id: 'b' }] };
+  const second = { n: 13, seat: 1, kind: 'commandRefresh', slots: [{ id: 'c' }, { id: 'd' }] };
+  const buy = { n: 11, seat: 1, kind: 'buy', slot: 1 };
+  const other = { n: 12, seat: 0, kind: 'buy', slot: 0 };
+  const last = { n: 14, seat: 1, kind: 'buy', slot: 0 };
+  const events = [first, buy, other, second, last];
+  assert.deepEqual(botOpRows(events, 1, 13), [{ event: first, sold: new Set([1]) },
+    { event: buy, sold: null }, { event: second, sold: new Set() }]);
+  assert.deepEqual(botOpRows(events, 1, Infinity).map(r => [r.event.n, r.sold]), [
+    [10, new Set([1])], [11, null], [13, new Set([0])], [14, null],
+  ]);
+});

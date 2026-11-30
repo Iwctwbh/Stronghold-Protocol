@@ -227,12 +227,16 @@ test('every spectator must ready during prep before an AI battle starts', (t) =>
   assert.ok(h.run(() => m.publicView().roundReady?.round === 2));
   assert.equal(m.phase, 'PREP');
   assert.equal(m.round, 2);
+  assert.deepEqual(m.publicView().botOps.previous, { round: 1, events });
   assert.equal(ready('host', 2).ok, true);
   m.removeSpectator('friend');
   assert.deepEqual(m.publicView().roundReady, { round: 2, ready: [], total: 1 });
   assert.equal(ready('host', 2).ok, true);
   assert.ok(h.run(() => m.phase === 'COMBAT'));
   assert.equal(m.publicView().roundReady, undefined);
+  m.finish({ victory: false });
+  assert.deepEqual(m.lastResultMsg.botOpsExport.rounds.map(r => r.round), [1, 2]);
+  assert.deepEqual(m.lastResultMsg.botOpsExport.rounds[0].events, events);
   assert.deepEqual(h.logs.error, []);
 });
 

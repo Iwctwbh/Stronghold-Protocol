@@ -450,8 +450,8 @@ export class MatchPhases {
 
   _startRoundAfterOffers(r) {
     this.phase = PHASE.ROUND_START;
+    if (r > 1 && this.botOps) this.botOpsHistory.push({ round: this.round, events: this.botOps.splice(0) });
     this.round = r;
-    if (r > 1 && this.botOps) this.botOps.length = 0;
     this.fields = [];
     this.watchers.clear();
     this.unitePlan = null;

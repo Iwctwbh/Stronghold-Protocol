@@ -247,12 +247,19 @@ test('cost decay, reset, permanent growth and bond purchase discount follow thei
 });
 
 test('click commands take shop operators, refresh higher tiers and change only the equipment offer', t => {
-  const { ps, use, view } = setup(t, 'band_support');
+  const { h, ps, use, view } = setup(t, 'band_support');
+  h.m.botOps = [];
+  ps.isBot = true;
   ps.shop.level = 2; assert.ok(use().ok); assert.ok(ps.shop.slots.some(s => s?.kind === 'chess' && ps.gd.tierOf(s.id) === 3));
   assert.equal(view().usesLeft, 2);
   ps.bandId = 'band_equipment'; syncCommand(ps);
   const chars = ps.shop.slots.filter(s => s?.kind === 'chess').map(s => s.id);
   assert.ok(use().ok); assert.deepEqual(ps.shop.slots.filter(s => s?.kind === 'chess').map(s => s.id), chars);
+  assert.deepEqual(h.m.botOps.map(e => e.kind), ['command', 'commandRefresh', 'command', 'commandRefresh']);
+  const [, firstRefresh, , secondRefresh] = h.m.botOps;
+  assert.ok(firstRefresh.slots.some(offer => offer && !offer.item && ps.gd.tierOf(offer.id) === 3));
+  assert.deepEqual(secondRefresh.slots.map(s => s?.id), ps.shop.slots.map(s => s?.id));
+  assert.notDeepEqual(firstRefresh.slots, secondRefresh.slots);
   ps.bandId = 'band_closeout'; syncCommand(ps); const n = own(ps).length;
   assert.ok(use().ok); assert.ok(own(ps).length > n); assert.ok(ps.shop.slots.every(s => s?.kind !== 'chess'));
 });

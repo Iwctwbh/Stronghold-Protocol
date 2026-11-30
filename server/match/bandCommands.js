@@ -179,6 +179,7 @@ export function useCommand(ps, effectId, target, ctx) {
   ps.m.logBotOperation?.(ps, 'command', { id: view.bandId || ps.bandId, effectId, price: cost });
   ps._afterSpend(cost, 'command');
   ps.recompute();
+  if (plan.refreshesShop) ps.logBotShop('commandRefresh');
   return OK;
 }
 

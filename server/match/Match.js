@@ -496,6 +496,7 @@ export class Match {
     this.round = 0;
     this.spectatorReady = null;
     this.botOps = opts.manualRounds ? [] : null;
+    this.botOpsHistory = [];
     this.botOpSeq = 0;
     this.deadline = 0;
     /** Final Assault / Hidden Core: ms epoch when the overtime drain starts (m.public.overtimeAt) */

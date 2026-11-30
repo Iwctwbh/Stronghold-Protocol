@@ -268,11 +268,11 @@ export class PlayerEconomy {
     // GitHub #584, DESIGN §32.14.7). A refresh that fails (funds, phase) returns above and leaves the freeze on.
     this.shop.frozen = false;
     this.rollShop({ keepFrozen: false });
-    this.logBotShop('refresh', price);
     this.stats.refreshes++;
     this.round.refreshes++;
     this.m.dispatch(this, 'onRefresh', { slots: this.shop.slots, free, price });
     this._afterSpend(price, 'refresh');
+    this.logBotShop('refresh', price);
     this.dirty();
     return OK;
   }
@@ -301,10 +301,10 @@ export class PlayerEconomy {
     this.shop.level++;
     this.shop.upgradePrice = this.gd.upgradeBase(this.shop.level) ?? 0;
     this._openLevelSlots();
-    this.logBotShop('level', price);
     this.m.tickerFor('SHOP_LEVEL', [this.name, String(this.shop.level)], { playerId: this.playerId, param: String(this.shop.level) });
     this.m.dispatch(this, 'onLevelUp', { level: this.shop.level, price });
     this._afterSpend(price, 'levelUp');
+    this.logBotShop('level', price);
     this.dirty();
     return OK;
   }

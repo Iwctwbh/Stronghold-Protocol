@@ -82,7 +82,7 @@ export class MatchViews {
       phase: this.phase,
       round: this.round,
       ...(this.botOps ? { botOps: { round: Math.max(1, this.round),
-        interval: this.opts.botOpInterval ?? DEFAULT_BOT_OP_INTERVAL, events: this.botOps.slice() } } : {}),
+        interval: this.opts.botOpInterval ?? DEFAULT_BOT_OP_INTERVAL, events: this.botOps.slice(), previous: this.botOpsHistory.at(-1) ?? null } } : {}),
       ...(this.spectatorReady ? { roundReady: { round: this.round,
         ready: [...this.spectatorReady], total: this.spectators.size } } : {}),
       lastRound: this.gd.lastRound,

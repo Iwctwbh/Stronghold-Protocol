@@ -31,7 +31,6 @@ export class MatchPrep {
   logBotOperation(ps, kind, details = {}) {
     if (!this.botOps || !ps.isBot) return;
     this.botOps.push({ n: ++this.botOpSeq, seat: ps.seat, kind, ...details });
-    if (this.botOps.length > 256) this.botOps.shift();
     this.markPublic();
   }
 
