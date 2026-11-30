@@ -278,7 +278,7 @@ export class PlayerEconomy {
   }
 
   logBotShop(kind, price = 0) {
-    if (!this.m.botOps || !this.isBot) return;
+    if (!this.botControlled) return;
     const slots = this.shop.slots.map(s => s && !s.sold ? { id: s.id, item: s.kind === 'item' } : null);
     this.m.logBotOperation(this, kind, { slots, price, level: this.shop.level });
   }

@@ -447,6 +447,9 @@
 .specbar__enter { min-height: max(.36rem, 24px); font: inherit; cursor: pointer; }
 .specbar__enter:hover:not(:disabled), .specbar__enter:focus-visible { border-color: var(--mint-400); color: var(--text-hi); }
 .specbar__enter:disabled { cursor: default; opacity: .55; }
+.specbar__import { position: relative; border-color: var(--mint-600); }
+.specbar__import:focus-within { outline: 2px solid var(--mint-400); outline-offset: 2px; }
+.specbar__import input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
 .specbar__who.is-me { border-color: var(--mint-600); }
 .specbar__who.is-offline { color: var(--text-dim); }
 .specbar__who > .icon { width: .16rem; height: .16rem; }

@@ -83,6 +83,7 @@ export function makeMatch(o = {}) {
     botRehearsal: o.botRehearsal ?? 0,
     botForecastEnabled: o.botForecastEnabled,
     manualRounds: o.manualRounds,
+    clientAi: o.clientAi,
     botOpInterval: o.botOpInterval,
     botStrategy: o.botStrategy,
     botStrategySeats: o.botStrategySeats,

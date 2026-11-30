@@ -360,9 +360,11 @@ export function createStaticHandler({ publicDir, dataDir, sharedDir, simDir = pa
       if (studio && (!real || real === studio || real.startsWith(studio + path.sep))) { sendError(req, res, 404, '页面不存在 · Not found', decoded.length <= 200 ? decoded : ''); return; }
     }
     // Compare the actual file, including case-insensitive / encoded aliases, before every 200/206/304.
-    if (mount.name === 'public' && path.basename(absPath).toLowerCase() === 'simworker.js') {
+    const protectedWorker = { 'simworker.js': 'js/battle/simWorker.js', 'clientaiworker.js': 'js/clientAiWorker.js' };
+    const workerPath = protectedWorker[path.basename(absPath).toLowerCase()];
+    if (mount.name === 'public' && typeof workerPath === 'string') {
       const real = await fsp.realpath(absPath);
-      const worker = await fsp.realpath(path.join(publicDir, 'js/battle/simWorker.js')).catch(() => null);
+      const worker = await fsp.realpath(path.join(publicDir, workerPath)).catch(() => null);
       if (real === worker) res.setHeader('Content-Security-Policy', SIM_WORKER_CSP);
     }
     const indexed = mount.name === 'public' && segments.length > 1 && ASSET_INDEX_ROOTS.includes(segments[0]);

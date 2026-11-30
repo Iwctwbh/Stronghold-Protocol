@@ -539,6 +539,26 @@ describe('websocket lobby', () => {
   let pool;
   const cap = captureLog();
 
+  test('two client AI builds from one player keep independent seat assignments', async () => {
+    const host = await pool.player('Two builds');
+    await createRoom(host);
+    await expectOk(host, { t: 'room.addBot' });
+    await expectOk(host, { t: 'room.addBot' });
+    const room = await host.waitFor('room.state', state => state.seats.filter(seat => seat?.isBot).length === 2);
+    const gameVersion = room.version ?? DEFAULT_VERSION;
+    const first = 'a'.repeat(64);
+    const second = 'b'.repeat(64);
+    await expectOk(host, { t: 'room.aiRegister', id: 'first', name: 'First', version: '1.0.0', gameVersion, build: first });
+    await expectOk(host, { t: 'room.aiAssign', seat: 1, playerId: host.id, build: first });
+    await expectOk(host, { t: 'room.aiRegister', id: 'second', name: 'Second', version: '1.0.0', gameVersion, build: second });
+    await expectError(host, { t: 'room.aiAssign', seat: 2, playerId: host.id }, ERR.BAD_TARGET);
+    await expectOk(host, { t: 'room.aiAssign', seat: 2, playerId: host.id, build: second });
+    const state = await host.waitFor('room.state', joined => joined.clientAiSeats?.[2]?.build === second);
+    assert.deepEqual(state.clientAiPackages.map(plugin => plugin.build), [first, second]);
+    assert.equal(state.clientAiSeats[1].build, first);
+    assert.equal(state.clientAiSeats[2].build, second);
+  });
+
   before(async () => {
     // The healthz case below pins the unset default (every official version). Read that, then put the environment back.
     const saved = ['SP_VERSIONS', 'SP_VERSION_DEFAULT', 'SP_MAX_VERSION_HOSTS'].map((k) => [k, process.env[k]]);

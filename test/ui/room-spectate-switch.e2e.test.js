@@ -65,10 +65,17 @@ for (const [engine, executablePath] of engines) test(`${engine}: a waiting-room 
     await waitHost(guest);
     assert.match(await guest.page.$eval('.seat.is-me .rseat__said', (el) => el.textContent), /待命中/);
     assert.equal(await host.page.$('[data-testid="room-spectate"]'), null);
+    const importer = '.specbar__import input[webkitdirectory]';
+    await host.page.waitForSelector(importer, { visible: true });
+    assert.equal(await host.page.$eval(importer, (input) => {
+      const box = input.getBoundingClientRect();
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === input;
+    }), true, 'the import control is clickable above the room background');
     await host.shot('watching');
 
     await host.click('.specbar button', '入座');
     await waitRole(host, false);
+    await host.page.waitForSelector(importer, { visible: true });
     assert.equal(await host.page.evaluate(() => {
       const s = globalThis.__SP__.store.get(); return s.room.seats.find((p) => p?.playerId === s.me.playerId).ready;
     }), false);
