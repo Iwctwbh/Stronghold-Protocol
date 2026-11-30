@@ -281,3 +281,45 @@ test('client AI sends observations only to its operator and cannot replay or cro
   assert.equal(send('host', prep, { t: 'g.ready', ready: true }).error, 'BAD_TARGET');
   assert.ok(m.botOps.some(event => event.seat === 0 && event.kind === 'clientFallback' && event.reason === 'disconnect'));
 });
+
+test('a player can run a bot teammate and still ready their own seat normally', (t) => {
+  const plugin = { id: 'fixture', name: 'Fixture', version: '1.0.0', build: 'a'.repeat(64) };
+  const h = bots({ humans: 1, bots: 1, spectators: ['viewer'],
+    clientAi: [{ seat: 1, playerId: 'p_0', plugin }] });
+  const { m } = h;
+  t.after(() => m.dispose());
+  h.onSend.push((id, frame) => {
+    if (frame.t === 'm.aiDecision' && frame.observation.context.kind !== 'prep') {
+      m.later(0, () => m.handle(id, { t: 'g.aiAction', seat: frame.seat, id: frame.observation.id, action: null }));
+    }
+  });
+  h.start();
+  assert.ok(h.drive(() => h.lastTo('p_0', 'm.aiDecision')?.observation.context.kind === 'prep', { ready: false }));
+  const frame = h.lastTo('p_0', 'm.aiDecision');
+  assert.equal(frame.observation.own.playerId, 'ai_0');
+  assert.equal(m.publicView().players[1].clientBot.name, plugin.name);
+  assert.equal(h.lastTo('viewer', 'm.aiDecision'), null);
+  const ready = { t: 'g.ready', ready: true };
+  const command = { t: 'g.aiAction', seat: 1, id: frame.observation.id, action: ready };
+  assert.equal(m.handle('viewer', command).error, 'BAD_TARGET');
+  assert.equal(m.handle('p_0', { ...command, seat: 0 }).error, 'BAD_TARGET');
+  assert.equal(m.handle('p_0', command).ok, true);
+  assert.equal(h.ps('ai_0').ready, true);
+  assert.equal(h.ps('p_0').ready, false);
+  assert.equal(m.handle('p_0', ready).ok, true);
+  assert.ok(h.run(() => m.phase === 'COMBAT'));
+  assert.equal(m.publicView().roundReady, undefined);
+  assert.ok(m.publicView().botOps.events.some(event => event.seat === 1));
+  m.finish({ victory: false, reason: 'test' });
+  const playerExport = h.lastTo('p_0', 'm.result').botOpsExport;
+  assert.equal(playerExport.seats[1].clientStrategy.name, plugin.name);
+  assert.deepEqual(h.lastTo('viewer', 'm.result').botOpsExport, playerExport);
+});
+
+test('solo settlement can export its AI operation log even if no AI acted', (t) => {
+  const h = makeMatch({ mode: 'solo', humans: 1, fake: true });
+  t.after(() => h.m.dispose());
+  assert.deepEqual(h.m.publicView().botOps.events, []);
+  h.m.finish({ victory: false, reason: 'test' });
+  assert.deepEqual(h.lastTo('p_0', 'm.result').botOpsExport.rounds, [{ round: 1, events: [] }]);
+});

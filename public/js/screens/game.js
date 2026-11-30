@@ -1857,9 +1857,6 @@ function MatchScreen() {
     battleFieldId: cc ? (battleState?.fieldId || null) : (combat || settleMode ? lastFieldRef.current : null),
     field, layers, layer, who: watchWho, bondLayers: battleState?.bondLayers || null,
   });
-  const opsPlayer = spectator && pub?.botOps
-    ? players.find(p => p.playerId === strip.ownerId) || players.find(p => p.alive) || players[0]
-    : null;
   const stripFid = strip.fieldId;
   const liveLayers = (combat || settleMode) && battleState?.bondLayers ? battleState.bondLayers : null;
   // the observing pill names the player whose bonds the strip shows (the same teammate as the strip's "👁 name" tag)
@@ -1989,7 +1986,7 @@ function MatchScreen() {
           }}>${pub.roundReady.ready.includes(myId) ? t('取消准备') : t('准备就绪')}</${Button}>
         </div>` : null}
 
-      ${opsPlayer ? html`<${BotOps} log=${pub.botOps} gd=${gd} player=${opsPlayer} />` : null}
+      ${pub?.botOps ? html`<${BotOps} log=${pub.botOps} gd=${gd} players=${players} watchedId=${strip.ownerId} autoOpen=${spectator} />` : null}
       <div class=${cx('gm__bonds', pfBondRings && 'gm__bonds--pf')} style=${pfBondRings || null}>
         <button type="button" class="bonds-toggle" aria-expanded=${!bondsCollapsed} aria-controls="match-bond-strip"
           aria-label=${bondsCollapsed ? t('展开盟约') : t('收起盟约')} title=${bondsCollapsed ? t('展开盟约') : t('收起盟约')}

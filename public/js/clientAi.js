@@ -1,4 +1,5 @@
 import { DEFAULT_VERSION } from '../../shared/versions.js';
+import { MAX_CLIENT_AI_PACKAGES } from '../../shared/constants.js';
 import { CLIENT_AI_LIMITS } from '../../shared/plugins/sandbox.js';
 import { data as gameData, loadData } from './data.js';
 
@@ -48,10 +49,12 @@ export async function importClientAi(picked, gameVersion = DEFAULT_VERSION) {
     || typeof manifest.name !== 'string' || !manifest.name.trim() || manifest.name.length > 64
     || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(manifest.version)
     || !Array.isArray(manifest.gameVersions) || !manifest.gameVersions.includes(gameVersion)) throw new Error('invalid-client-ai');
-  const payload = JSON.stringify(Object.keys(sources).sort().map(name => [name, sources[name]]));
+  const wantsRules = manifest.gameData === true;
+  const entries = Object.keys(sources).sort().map(name => [name, sources[name]]);
+  const payload = JSON.stringify([manifest.id, manifest.name.trim(), manifest.version, gameVersion, wantsRules, entries]);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
   const build = [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, '0')).join('');
-  const wantsRules = manifest.gameData === true;
+  if (!packages.has(build) && packages.size >= MAX_CLIENT_AI_PACKAGES) throw new Error('client-ai-package-limit');
   let rules = null;
   if (wantsRules) {
     await loadData(...publishedTables);
@@ -61,7 +64,6 @@ export async function importClientAi(picked, gameVersion = DEFAULT_VERSION) {
     }
   }
   await validateSources(sources);
-  packages.clear();
   packages.set(build, { sources, rules });
   return { id: manifest.id, name: manifest.name.trim(), version: manifest.version, gameVersion, build };
 }

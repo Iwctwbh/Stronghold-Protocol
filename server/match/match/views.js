@@ -123,6 +123,10 @@ export class MatchViews {
         seat: ps.seat,
         name: ps.name,
         isBot: ps.isBot,
+        ...(ps.botControlled && { botStrategy: this.botFor(ps).id }),
+        ...(ps.isBot && this.clientAi?.assignments.has(ps.seat) && {
+          clientBot: this.clientAi.assignments.get(ps.seat).plugin,
+        }),
         ...(Number.isInteger(ps.aiTakeoverRound) ? { aiTakeoverRound: ps.aiTakeoverRound } : {}),
         connected: ps.isBot || (ps.connected && !ps.left),
         alive: ps.alive,

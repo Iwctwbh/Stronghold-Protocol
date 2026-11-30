@@ -1324,6 +1324,7 @@
   border: 1px solid var(--line-2);
 }
 .gm__bot-ops-head { display: flex; align-items: center; flex-wrap: wrap; gap: .12rem; }
+.gm__bot-ops-head select { max-width: 100%; color: inherit; background: #222c29; border: 1px solid var(--line-2); font: inherit; }
 .gm__bot-ops-rounds button { background: transparent; color: inherit; border: 1px solid var(--line-2); font: inherit; }
 .gm__bot-ops-rounds button[aria-pressed="true"] { border-color: var(--mint-400); }
 .gm__bot-ops-rounds button:disabled { opacity: .5; }

@@ -496,7 +496,7 @@ export class Match {
     this.phase = PHASE.LOBBY;
     this.round = 0;
     this.spectatorReady = null;
-    this.botOps = opts.manualRounds ? [] : null;
+    this.botOps = [];
     this.botOpsHistory = [];
     this.botOpSeq = 0;
     this.deadline = 0;
@@ -563,7 +563,7 @@ export class Match {
     // so one callback cannot run to HARD_CAP_SECONDS. Virtual time stays unbounded (the defaults
     // above). The input journal records the steps that callback took; replay stops there.
     this.externalAI = createExternalAI(this, opts);
-    this.clientAi = !this.test && opts.manualRounds && opts.clientAi?.length ? new ClientAi(this, opts.clientAi) : null;
+    this.clientAi = !this.test && this.mode === 'coop' && opts.clientAi?.length ? new ClientAi(this, opts.clientAi) : null;
     if (this.test && opts.journal !== false) installTestTrace(this, opts);
   }
 }

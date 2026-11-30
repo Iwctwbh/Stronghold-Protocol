@@ -236,7 +236,7 @@
 import { aiTakeover, resetAiTakeover, reconcileAiTakeover, afterReconcile } from './aiTakeover.js';
 import { randomBytes, randomInt } from 'node:crypto';
 import { BOT_OP_INTERVALS, DEFAULT_BOT_OP_INTERVAL, roomBotStrategies } from '../shared/roomBots.js';
-import { DIFFICULTIES, ERR, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, modeIdFor } from '../shared/constants.js';
+import { DIFFICULTIES, ERR, MAX_CLIENT_AI_PACKAGES, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, modeIdFor } from '../shared/constants.js';
 import { checkLoadout, checkLoadoutOps, cultivationCharIds, checkNotOwned, checkDiyPicks, charPotentialChanges, checkSkinSelection, operatorCharIds } from '../shared/protocol.js';
 import { encode, isErrCode, sendRaw, sendSession } from './net.js';
 import { getData as defaultGetData, lookup } from './data.js';
@@ -496,9 +496,10 @@ export class Room {
   }
 
   availableClientAi() {
-    return this.spectators.filter(s => s.connected).flatMap(s => {
-      const plugin = this.clientAiPackages.get(s.playerId);
-      return plugin?.gameVersion === this.version ? [{ playerId: s.playerId, operator: s.name, ...plugin }] : [];
+    return [...this.activeHumans(), ...this.spectators].filter(s => s.connected).flatMap(s => {
+      const packages = this.clientAiPackages.get(s.playerId);
+      return packages ? [...packages.values()].filter(plugin => plugin.gameVersion === this.version)
+        .map(plugin => ({ playerId: s.playerId, operator: s.name, ...plugin })) : [];
     });
   }
 
@@ -1729,23 +1730,25 @@ export class Lobby {
 
   registerClientAi(session, { id, name, version, gameVersion, build }) {
     const room = this.roomOf(session);
-    if (!room?.spectatorOf(session.playerId) || room.match || room.test || room.version !== gameVersion) return fail(ERR.BAD_TARGET);
-    const old = room.clientAiPackages.get(session.playerId);
-    room.clientAiPackages.set(session.playerId, { id, name, version, gameVersion, build });
-    for (const [seat, assignment] of room.clientAiSeats) {
-      if (assignment.playerId === session.playerId && (assignment.build !== build || old?.id !== id || old?.version !== version)) room.clientAiSeats.delete(seat);
-    }
+    if (!room || room.mode !== 'coop' || room.match || room.test || room.version !== gameVersion) return fail(ERR.BAD_TARGET);
+    const member = room.seatOf(session.playerId) || room.spectatorOf(session.playerId);
+    if (!member?.connected || member.isBot || member.left) return fail(ERR.BAD_TARGET);
+    const packages = room.clientAiPackages.get(session.playerId) ?? new Map();
+    if (!packages.has(build) && packages.size >= MAX_CLIENT_AI_PACKAGES) return fail(ERR.RATE);
+    packages.set(build, { id, name, version, gameVersion, build });
+    room.clientAiPackages.set(session.playerId, packages);
     this.broadcastState(room);
     return OK;
   }
 
-  assignClientAi(session, { seat, playerId }) {
+  assignClientAi(session, { seat, playerId, build }) {
     const room = this.roomOf(session);
     if (!room || room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
-    if (!room.aiSpectator || room.match || !room.seats[seat]?.isBot) return fail(ERR.BAD_TARGET);
+    if (room.mode !== 'coop' || room.match || room.test || !room.seats[seat]?.isBot) return fail(ERR.BAD_TARGET);
     if (playerId === null) room.clientAiSeats.delete(seat);
     else {
-      const plugin = room.availableClientAi().find(p => p.playerId === playerId);
+      const candidates = room.availableClientAi().filter(p => p.playerId === playerId);
+      const plugin = build ? candidates.find(p => p.build === build) : candidates.length === 1 ? candidates[0] : null;
       if (!plugin) return fail(ERR.BAD_TARGET);
       room.clientAiSeats.set(seat, { playerId, build: plugin.build, accepted: playerId === session.playerId });
     }
@@ -1756,7 +1759,8 @@ export class Lobby {
   acceptClientAi(session, { seat, build }) {
     const room = this.roomOf(session);
     const assignment = room?.clientAiSeats.get(seat);
-    if (!room || room.match || !room.aiSpectator || assignment?.playerId !== session.playerId || assignment.build !== build
+    if (!room || room.mode !== 'coop' || room.match || room.test || assignment?.playerId !== session.playerId || assignment.build !== build
+      || !room.seats[seat]?.isBot
       || !room.availableClientAi().some(p => p.playerId === session.playerId && p.build === build)) return fail(ERR.BAD_TARGET);
     assignment.accepted = true;
     this.broadcastState(room);
@@ -2186,10 +2190,10 @@ export class Lobby {
     if (host) host.ready = true;
     const spectatorMatch = room.aiSpectator;
     const clientAi = [];
-    if (spectatorMatch) for (const [seat, assignment] of room.clientAiSeats) {
-      const plugin = room.clientAiPackages.get(assignment.playerId);
-      if (assignment.accepted && room.seats[seat]?.isBot && room.spectatorOf(assignment.playerId)?.connected
-        && plugin?.build === assignment.build && plugin.gameVersion === room.version) {
+    const clientAiPackages = room.availableClientAi();
+    for (const [seat, assignment] of room.clientAiSeats) {
+      const plugin = clientAiPackages.find(p => p.playerId === assignment.playerId && p.build === assignment.build);
+      if (assignment.accepted && room.seats[seat]?.isBot && plugin) {
         clientAi.push({ seat, playerId: assignment.playerId, plugin });
       }
     }
@@ -2476,7 +2480,7 @@ export class Lobby {
       this.removeMember(room, session.playerId);
       return OK;
     }
-    const spectatorControl = room.aiSpectator && (msg.t === 'g.spectatorReady' || msg.t === 'g.aiAction');
+    const spectatorControl = msg.t === 'g.aiAction' || (room.aiSpectator && msg.t === 'g.spectatorReady');
     if (msg.t !== 'g.watch' && !spectatorControl && !(room.test && msg.t === 'g.test') && room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
     let res;
     try {
@@ -2597,6 +2601,7 @@ export class Lobby {
     if (this.freeSpectatorSeat(room, playerId)) return;
     const seat = room.seatOf(playerId);
     if (!seat || seat.isBot || seat.left || room.disposed) return;
+    this.dropClientAi(room, playerId);
     if (room.match) {
       seat.left = true;
       seat.connected = false;
@@ -2622,13 +2627,19 @@ export class Lobby {
     if (i < 0) return false;
     room.spectators.splice(i, 1);
     if (room.disposed) return true;
-    room.clientAiPackages.delete(playerId);
-    for (const [seat, assignment] of room.clientAiSeats) if (assignment.playerId === playerId) room.clientAiSeats.delete(seat);
+    this.dropClientAi(room, playerId);
     this.callMatch(room, 'removeSpectator', playerId);
     if (!room.humanMembers().length) { this.disposeRoom(room, 'empty'); return true; }
     if (room.hostId === playerId) this.migrateHost(room);
     this.broadcastState(room);
     return true;
+  }
+
+  dropClientAi(room, playerId) {
+    room.clientAiPackages.delete(playerId);
+    for (const [seat, assignment] of room.clientAiSeats) {
+      if (assignment.playerId === playerId) room.clientAiSeats.delete(seat);
+    }
   }
 
   /** Prefer connected players, then connected spectators where spectators can own the room. */

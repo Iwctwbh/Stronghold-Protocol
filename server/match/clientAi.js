@@ -61,7 +61,7 @@ function allowed(kind, intent) {
     && (intent.t !== 'g.ready' || intent.ready === true);
 }
 
-/** A temporary seat authority. Only the assigned spectator can consume the outstanding request. */
+/** A temporary seat authority. Only the assigned room member can consume the outstanding request. */
 export class ClientAi {
   constructor(match, assignments) {
     this.match = match;
@@ -85,8 +85,7 @@ export class ClientAi {
   start(player, decision) {
     const assignment = this.assignments.get(player.seat);
     const m = this.match;
-    const operator = assignment && m.spectators.get(assignment.playerId);
-    if (!player.isBot || !player.alive || !operator?.spectator || this.offline.has(assignment.playerId) || m.disposed || m.ended) return false;
+    if (!player.isBot || !player.alive || !assignment || !this.canOperate(assignment.playerId) || m.disposed || m.ended) return false;
     const prior = this.pending.get(player.seat);
     if (prior) {
       if (prior.decision.valid()) return true;
@@ -109,6 +108,11 @@ export class ClientAi {
     return !m.ended && !m.disposed && job.player.isBot && job.player.alive && job.player.botControlled && job.decision.valid();
   }
 
+  canOperate(playerId) {
+    const operator = this.match.players.get(playerId) || this.match.spectators.get(playerId);
+    return operator?.connected === true && !operator.isBot && !operator.left && !this.offline.has(playerId);
+  }
+
   request(job, feedback) {
     const m = this.match;
     job.id = randomUUID();
@@ -120,7 +124,7 @@ export class ClientAi {
   receive(playerId, { seat, id, action }) {
     const job = this.pending.get(seat);
     const m = this.match;
-    if (!job || job.assignment.playerId !== playerId || !m.spectators.has(playerId) || this.offline.has(playerId) || job.id !== id) return { error: ERR.BAD_TARGET };
+    if (!job || job.assignment.playerId !== playerId || !this.canOperate(playerId) || job.id !== id) return { error: ERR.BAD_TARGET };
     if (!this.active(job) || m.sched.now() >= job.deadline) {
       this.end(job, 'timeout');
       return { error: ERR.WRONG_PHASE };

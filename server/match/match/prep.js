@@ -29,7 +29,7 @@ export const BOT_PREP_RESERVE_MS = Object.freeze({
 export class MatchPrep {
   /** Observe a completed live action without drawing random values or changing bot execution. */
   logBotOperation(ps, kind, details = {}) {
-    if (!this.botOps || !ps.isBot) return;
+    if (!ps.botControlled) return;
     const client = this.clientAiApplying;
     this.botOps.push({ n: ++this.botOpSeq, seat: ps.seat, kind, ...details,
       ...(client?.playerId === ps.playerId && { clientStrategy: client.strategy, build: client.build }) });

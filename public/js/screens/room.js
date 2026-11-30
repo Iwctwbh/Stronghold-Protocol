@@ -301,7 +301,7 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
   const isHostSeat = seat.playerId === room.hostId;
   const strategies = seat.isBot ? roomBotStrategies() : [];
   const delegated = room.clientAiSeats?.[index];
-  const candidates = room.aiSpectator ? room.clientAiPackages || [] : [];
+  const candidates = room.clientAiPackages || [];
   const assigned = delegated && candidates.find(p => p.playerId === delegated.playerId && p.build === delegated.build);
   const offline = seat.connected === false && !seat.isBot;
   // The host never needs to toggle ready: starting the match readies them (server rule).
@@ -342,11 +342,11 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
     </div>
     ${seat.isBot && onStrategy ? html`<label class="rseat__strategy">${t('AI 策略')}
       <select data-testid="seat-strategy" aria-label=${t('AI 策略')} disabled=${!facts.isHost || !!busy || room.inMatch}
-        value=${assigned ? 'client:' + assigned.playerId : strategies.includes(seat.botStrategy) ? seat.botStrategy : room.aiSpectator || seat.botStrategy ? 'legacy' : 'default'}
+        value=${assigned ? clientAiOption(assigned) : strategies.includes(seat.botStrategy) ? seat.botStrategy : room.aiSpectator || seat.botStrategy ? 'legacy' : 'default'}
         onChange=${(event) => onStrategy(index, event.currentTarget.value)}>
         ${room.aiSpectator ? null : html`<option value="default">${t('服务器默认')}</option>`}
         ${strategies.map(id => html`<option key=${id} value=${id}>${botStrategyLabel(id)}</option>`)}
-        ${candidates.map(p => html`<option key=${p.playerId} value=${'client:' + p.playerId}>${p.name} v${p.version} · ${p.operator}</option>`)}
+        ${candidates.map(p => html`<option key=${clientAiOption(p)} value=${clientAiOption(p)}>${p.name} v${p.version} · ${p.operator}</option>`)}
       </select></label>` : null}
     ${seat.isBot && facts.isHost ? html`<button type="button" class="rseat__kick" disabled=${busy === `rm${index}`} onClick=${() => onRemoveBot(index)}
       title=${t('移除该 AI 队友')} aria-label=${t('移除 AI 队友')}><${Icon} name="robot" /><${Icon} name="close" /></button>` : null}
@@ -361,6 +361,8 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
   </article>`;
 }
 
+function clientAiOption({ build, playerId }) { return `client:${build}:${playerId}`; }
+
 function botStrategyLabel(id) {
   switch (id) {
     case 'adaptive': return 'Adaptive';
@@ -371,7 +373,7 @@ function botStrategyLabel(id) {
 }
 
 /** 观战席: the room's spectators (host: ✕ frees a seat), and 入座 for a spectator while a player seat is free. */
-function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate }) {
+function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate, children }) {
   if (room.mode === 'solo') return null;
   const reason = spectateSwitchReason(room, facts);
   return html`<section class="specbar" aria-label=${t('观战席')}>
@@ -388,7 +390,7 @@ function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate }) 
         aria-label=${t('转为观战')} onClick=${onSpectate}><${Icon} name="eye" />${t('空位')}</button>`
       : html`<span key=${'empty-' + i} class="specbar__who specbar__who--empty"><${Icon} name="eye" />${t('空位')}</span>`)}
     ${facts.spectating && facts.emptySeats > 0 ? html`<${Button} size="sm" icon="user" loading=${busy === 'sit'} onClick=${onSit}>${t('入座')}<//>` : null}
-
+    ${children}
   </section>`;
 }
 
@@ -601,9 +603,11 @@ export function RoomScreen() {
   const toggleReady = () => run('ready', () => net.request('room.ready', { ready: !myReady }));
   const start = () => run('start', () => net.request('room.start', {}));
   const addBot = () => run('add', () => net.request('room.addBot', {}));
-  const setBotStrategy = (seat, strategy) => run('bot-strategy', () => strategy.startsWith('client:')
-    ? net.request('room.aiAssign', { seat, playerId: strategy.slice(7) })
-    : net.request('room.setBotStrategy', { seat, strategy }));
+  const setBotStrategy = (seat, strategy) => run('bot-strategy', () => {
+    const plugin = room.clientAiPackages?.find(p => clientAiOption(p) === strategy);
+    if (plugin) return net.request('room.aiAssign', { seat, playerId: plugin.playerId, build: plugin.build });
+    return net.request('room.setBotStrategy', { seat, strategy });
+  });
   const importAi = event => {
     const picked = [...event.currentTarget.files];
     event.currentTarget.value = '';
@@ -617,6 +621,16 @@ export function RoomScreen() {
   };
   const aiOffers = Object.entries(room.clientAiSeats || {}).filter(([, row]) => row.playerId === me.playerId
     && !row.accepted && hasClientAi(row.build));
+  const aiImport = coop && !room.test && !room.inMatch ? html`
+    <label class="specbar__who specbar__enter specbar__import">
+      ${t('导入 AI 策略文件夹')}
+      <input type="file" webkitdirectory=${true} disabled=${!!busy} onChange=${importAi} />
+    </label>
+    ${(room.clientAiPackages || []).filter(p => p.playerId === me.playerId && hasClientAi(p.build))
+      .map(p => html`<span key=${p.build} class="specbar__who">${p.name} v${p.version}</span>`)}
+    ${aiOffers.map(([seat, row]) => html`<button key=${seat} type="button" class="specbar__who specbar__enter" disabled=${!!busy}
+      onClick=${() => run('client-ai', () => net.request('room.aiAccept', { seat: Number(seat), build: row.build }))}>
+      ${t('确认代跑 AI 席位 {n}', { n: Number(seat) + 1 })}</button>`)}` : null;
   const setBotOpInterval = (ms) => run('bot-op-interval', () => net.request('room.setBotOpInterval', { ms }));
   const setBotForecast = (on) => run('bot-forecast', () => net.request('room.setBotForecast', { on }));
   const removeBot = (seat) => run(`rm${seat}`, () => net.request('room.removeBot', { seat }));
@@ -817,16 +831,9 @@ export function RoomScreen() {
         </ul>
       </aside>`}
     </main>
-    <${SpectatorBar} room=${room} facts=${facts} myId=${me.playerId} busy=${busy} onRemove=${removeSpectator} onSit=${sit} onSpectate=${spectate} />
-    ${coop && !room.inMatch && room.spectators.some(p => p.playerId === me.playerId) ? html`
-      <section class="rs-client-ai">
-        <label>${t('导入 AI 策略文件夹')} <input type="file" webkitdirectory=${true} disabled=${!!busy} onChange=${importAi} /></label>
-        ${(room.clientAiPackages || []).filter(p => p.playerId === me.playerId && hasClientAi(p.build))
-          .map(p => html`<span key=${p.build}>${p.name} v${p.version}</span>`)}
-        ${aiOffers.map(([seat, row]) => html`<button key=${seat} type="button" disabled=${!!busy}
-          onClick=${() => run('client-ai', () => net.request('room.aiAccept', { seat: Number(seat), build: row.build }))}>
-          ${t('确认代跑 AI 席位 {n}', { n: Number(seat) + 1 })}</button>`)}
-      </section>` : null}
+    <${SpectatorBar} room=${room} facts=${facts} myId=${me.playerId} busy=${busy} onRemove=${removeSpectator} onSit=${sit} onSpectate=${spectate}>
+      ${aiImport}
+    <//>
     <${VersionVote} room=${room} />
     ${bannerText ? html`<p class="rs-verbanner" data-testid="version-banner"><${Icon} name="info" />${bannerText}</p>` : null}
 

@@ -34,13 +34,27 @@ export function botOpRows(events, seat, through) {
   return rows;
 }
 
-export function BotOps({ log, gd, player }) {
-  const [open, setOpen] = useState(true);
+const botName = player => player.clientBot ? `${player.clientBot.name} v${player.clientBot.version}`
+  : player.botStrategy === 'adaptive' ? 'Adaptive'
+  : player.botStrategy === 'ioleta' ? 'Ioleta'
+  : player.botStrategy === 'ioleta-adaptive' ? t('Ioleta 自适应')
+  : player.botStrategy && player.botStrategy !== 'legacy' ? player.botStrategy : t('原版 AI');
+
+export function BotOps({ log, gd, players, watchedId, autoOpen }) {
+  const [open, setOpen] = useState(autoOpen);
+  const [selectedSeat, setSelectedSeat] = useState(null);
   const [played, setPlayed] = useState(0);
   const [selected, setSelected] = useState(null);
   const body = useRef(null);
   const followTail = useRef(true);
   const { events, interval } = log;
+  const history = log.history ?? (log.previous ? [log.previous] : []);
+  const seatsWithEvents = new Set([...history.flatMap(entry => entry.events), ...events].map(event => event.seat));
+  const botSeats = players.filter(p => p.isBot || p.botStrategy || seatsWithEvents.has(p.seat));
+  const player = botSeats.find(p => p.seat === selectedSeat) ?? botSeats.find(p => p.playerId === watchedId)
+    ?? botSeats.find(p => p.alive) ?? botSeats[0];
+  const playerId = player?.playerId;
+  useEffect(() => setSelectedSeat(null), [watchedId]);
   const last = events.at(-1)?.n ?? 0;
   const next = interval > 0 ? events.find(e => e.n > played)?.n : null;
   useEffect(() => {
@@ -52,30 +66,33 @@ export function BotOps({ log, gd, player }) {
   const commands = useMemo(() => new Map(gd.list('bands').flatMap(band =>
     (band.skills || []).map(skill => [skill.effectId, skill.desc?.split('\n')[0] || band.name]))), [gd]);
   const name = offer => offer && ((offer.item ? gd.item(offer.id) : gd.chess(offer.id))?.name || offer.id);
-  const history = log.history ?? (log.previous ? [log.previous] : []);
   const rounds = [...history.map(entry => entry.round), log.round];
-  const archived = selected?.playerId === player.playerId ? history.find(entry => entry.round === selected.round) : null;
+  const archived = selected && selected.playerId === playerId ? history.find(entry => entry.round === selected.round) : null;
   const round = archived?.round ?? log.round;
   const index = rounds.indexOf(round);
   const historical = !!archived;
-  const select = (target) => setSelected(target === log.round ? null : { playerId: player.playerId, round: target });
-  useEffect(() => setSelected(null), [player.playerId]);
-  const rows = archived ? botOpRows(archived.events, player.seat, Infinity)
-    : botOpRows(events, player.seat, interval === 0 ? Infinity : played);
+  const select = (target) => setSelected(target === log.round ? null : { playerId, round: target });
+  useEffect(() => setSelected(null), [playerId]);
+  const rows = player ? (archived ? botOpRows(archived.events, player.seat, Infinity)
+    : botOpRows(events, player.seat, interval === 0 ? Infinity : played)) : [];
   const newest = rows.at(-1)?.event.n;
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
     followTail.current = !body.current || body.current.scrollHeight <= body.current.clientHeight + 4;
-  }, [player.playerId, round, open]);
+  }, [playerId, round, open]);
   useLayoutEffect(() => {
     if (followTail.current && body.current) body.current.scrollTop = body.current.scrollHeight;
   }, [newest]);
-  const band = player.bandId ? gd.band(player.bandId)?.name : null;
+  const band = player?.bandId ? gd.band(player.bandId)?.name : null;
   return html`
-    <aside class="gm__bot-ops" aria-label=${t('AI 操作日志')} data-testid="bot-ops" data-seat=${player.seat}>
+    <aside class="gm__bot-ops" aria-label=${t('AI 操作日志')} data-testid="bot-ops" data-seat=${player?.seat}>
       <header class="gm__bot-ops-head">
         <${Button} size="sm" variant="secondary" onClick=${() => setOpen(!open)} aria-expanded=${open}>${t('AI 操作日志')}<//>
-        ${open ? html`<span>${player.name}</span>` : null}
+        ${open && player ? html`<select aria-label=${t('AI 策略')} value=${String(player.seat)}
+          onChange=${e => setSelectedSeat(Number(e.currentTarget.value))}>
+          ${botSeats.map(p => html`<option key=${p.seat} value=${p.seat}>${p.name} · ${botName(p)}</option>`)}
+        </select>` : null}
+        ${!open && player ? html`<span>${botName(player)}</span>` : null}
       </header>
       ${open ? html`<div class="gm__bot-ops-head gm__bot-ops-rounds">
         <button type="button" disabled=${index <= 0} onClick=${() => select(rounds[index - 1])}>${t('上一回合')}</button>

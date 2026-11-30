@@ -207,6 +207,7 @@ export class MatchPlatform {
     if (!ps || ps.isBot || this.disposed) return;
     this.guard(() => {
       ps.connected = false;
+      this.clientAi?.disconnect(playerId);
       // A disconnected human's silence is never consent to a new setup.
       this.cancelSetupVote();
       // a paused solo battle resumes (the server takes the field over; nobody is left to resume it)
@@ -224,6 +225,7 @@ export class MatchPlatform {
     this.guard(() => {
       const was = ps.connected;
       ps.connected = true;
+      this.clientAi?.reconnect(playerId);
       this._resync(ps);
       if (!was) this.markPublic();
     });
@@ -264,6 +266,7 @@ export class MatchPlatform {
       this._rerollStartAt.delete(playerId);
       ps.connected = false;
       ps.autoplay = false;
+      this.clientAi?.disconnect(playerId);
       this.watchers.delete(playerId);
       if (this.ended) return;
       this._resume();
