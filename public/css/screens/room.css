@@ -888,3 +888,37 @@
 .rs[data-season="act3autochess"] .proto-start { color: #1a0d0a; background: linear-gradient(180deg, #efe6cc, #cdbf9d); box-shadow: 0 0 0 1px rgba(232, 223, 196, .5), 0 .06rem .2rem rgba(0, 0, 0, .55); }
 .rs[data-season="act3autochess"] .proto-start__deco { background: repeating-linear-gradient(135deg, rgba(226, 65, 44, .75) 0 5px, transparent 5px 11px), linear-gradient(90deg, rgba(143, 33, 23, .15), rgba(143, 33, 23, .45)); }
 .rs[data-season="act3autochess"] .rs-go.is-ready { background: linear-gradient(180deg, #ff8a6d, #e2412c); }
+
+.rs-watch-settings {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .12rem;
+}
+.rs-watch-settings > .specbar { flex: 1 1 auto; }
+.rs-ai-forecast, .rseat__strategy {
+  display: flex;
+  align-items: center;
+  gap: .08rem;
+  color: var(--text-md);
+}
+.rs-ai-forecast { padding: .05rem .1rem; }
+.rseat__strategy {
+  position: absolute;
+  inset-inline: .08rem;
+  bottom: .47rem;
+  z-index: 3;
+  flex-wrap: wrap;
+  padding: .035rem .07rem;
+  font-size: .13rem;
+  background: #17201eeb;
+}
+.rseat__strategy select {
+  flex: 1 1 1.2rem;
+  min-width: 0;
+  color: inherit;
+  background: #222c29;
+  border: 1px solid #536960;
+  font: inherit;
+}

@@ -163,6 +163,15 @@ function moduleWidensRange(trait) {
  * @param {object|null} rec loadoutRecord(…) output (or a data/chess.json record: its default module)
  * @returns {number[][]|null}
  */
+/** Explicit skill tiles, or the active extension of the resolved attack grid. */
+export function activeSkillRangeGrid(rec) {
+  const skill = rec?.skill;
+  if (skill?.rangeGrid?.length) return skill.rangeGrid;
+  const extend = Number(skill?.bb?.ability_range_forward_extend);
+  if (!(extend > 0) || skill.skillType === 'PASSIVE') return null;
+  return extendedGrid(attackRangeGrid(rec), Math.floor(extend));
+}
+
 export function attackRangeGrid(rec) {
   if (!rec || typeof rec !== 'object') return null;
   let g = Array.isArray(rec.rangeGrid) ? rec.rangeGrid : null;

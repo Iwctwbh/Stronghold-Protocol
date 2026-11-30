@@ -54,9 +54,12 @@ import { atPotential } from '../../../shared/potential.js';
 const posIntOr = (v, d) => (Number.isInteger(v) && v > 0 ? v : d);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** First composing skill of an owned pick (index 0, then 1, then 2; no module). Null when none compose. */
-function ownedPick(data, slotId, charId) {
-  for (const skillIndex of [0, 1, 2]) {
+/** Try the strategy skill, then the first legal skill of an owned pick. Null when none compose. */
+function ownedPick(data, slotId, charId, preferredSkill) {
+  const indices = [0, 1, 2];
+  const preferred = preferredSkill?.(charId);
+  if (indices.includes(preferred)) indices.unshift(...indices.splice(preferred, 1));
+  for (const skillIndex of indices) {
     const pick = { charId, skillIndex, uniEquipId: null };
     try { if (diyRecord(slotId, pick, { data })) return pick; } catch { /* missing form */ }
   }
@@ -233,9 +236,12 @@ export class PlayerDiy {
    * No randomness. Returns false without changing the roster when this match has no bring limits.
    * @param {Set<string>} off bonds switched off this match
    * @param {Record<number, number>|null} limits
+   * @param {((record: any) => number)|null} [rank]
+   * @param {boolean} [diverse]
+   * @param {(charId: string) => number | undefined} [preferredSkill]
    * @returns {boolean}
    */
-  synthesizeBotRoster(off, limits) {
+  synthesizeBotRoster(off, limits, rank = null, diverse = false, preferredSkill = undefined) {
     if (!limits) return false;
     const data = this.m.gd.raw;
     const gd = this.m.gd;
@@ -253,21 +259,31 @@ export class PlayerDiy {
       for (const charId of diyPool(tier, { data, kitted })) {
         const proto = isPrototypePick(data, tier, charId);
         if (!proto && usedOwned.has(charId)) continue;
-        const probe = proto ? { charId } : ownedPick(data, slots[0], charId);
+        const probe = proto ? { charId } : ownedPick(data, slots[0], charId, preferredSkill);
         if (!probe) continue;
         let rec = null;
         try { rec = diyRecord(slots[0], probe, { data }); } catch { rec = null; }
         if (!rec || gd.bondsExclude(rec, off)) continue;
         const bonds = Array.isArray(rec.bonds) ? rec.bonds : [];
-        candidates.push({ charId, proto, count: bonds.filter((b) => !off.has(b)).length });
+        const count = rank ? rank(rec) : bonds.filter((b) => !off.has(b)).length;
+        const role = rec.profession === 'TANK' ? 'frontline' : rec.profession === 'MEDIC' || rec.attackKind === 'heal' ? 'support' : 'damage';
+        candidates.push({ charId, proto, count, role });
       }
       candidates.sort((a, b) => (b.count - a.count) || (a.charId < b.charId ? -1 : a.charId > b.charId ? 1 : 0));
+      if (diverse && cap > 1 && candidates.length > 2) {
+        // [ASSUMED] Hold one solid damage and one cover option for this tier
+        // if the pool actually has a competitive complementary recruit.
+        const first = candidates[0];
+        const need = first.role === 'damage' ? 'frontline' : 'damage';
+        const alternate = candidates.findIndex(row => row.role === need && row.count >= first.count * 0.7);
+        if (alternate > 1) candidates.splice(1, 0, candidates.splice(alternate, 1)[0]);
+      }
       let n = 0;
       for (const c of candidates) {
         if (n >= cap) break;
         const slotId = slots[n];
         if (!slotId) break;
-        const pick = c.proto ? { charId: c.charId } : ownedPick(data, slotId, c.charId);
+        const pick = c.proto ? { charId: c.charId } : ownedPick(data, slotId, c.charId, preferredSkill);
         if (!pick) continue;
         let rec = null;
         try { rec = diyRecord(slotId, pick, { data }); } catch { rec = null; }

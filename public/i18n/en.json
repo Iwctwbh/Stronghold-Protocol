@@ -2553,5 +2553,11 @@
   "敌方单位被阻挡时显形，解除阻挡后立即恢复隐匿": "Enemies become visible while blocked and regain Stealth immediately when released.",
   "有核心盟约的干员，仅当其核心盟约全部置灰时无法出现；仅有附加盟约的干员，仅当其附加盟约全部置灰时无法出现": "An operator with core bonds is unavailable only when all of its core bonds are grey; one with only add-on bonds is unavailable only when all of its add-on bonds are grey.",
   "{name}：该核心盟约的干员无法出现，同属其他亮着的核心盟约的除外": "{name}: operators of this core bond are unavailable, except those that also belong to another lit core bond",
-  "这台服务器已经带有这个官方主题，直接在下面选用即可。": "This server already has this official theme. Pick it in the list below."
+  "这台服务器已经带有这个官方主题，直接在下面选用即可。": "This server already has this official theme. Pick it in the list below.",
+  "观战四个 AI": "Watch four AIs",
+  "AI 策略": "AI strategy",
+  "Ioleta 自适应": "Ioleta adaptive",
+  "原版 AI": "Original AI",
+  "AI 战前预演": "AI battle rehearsal",
+  "准备下一回合": "Ready for the next round"
 }

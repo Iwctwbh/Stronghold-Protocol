@@ -346,6 +346,7 @@ function MatchScreen() {
   const [camKind, setCamKind] = useState('prep');        // kind of the last camera request (data-camera)
   const [replace, setReplace] = useState(null);          // equip-replace dialog: { request, resolve }
   const [pauseBusy, setPauseBusy] = useState(false);
+  const [nextRoundBusy, setNextRoundBusy] = useState(false);
   // the leader ranking (ui/leaderRank.js, every version since §37.149). Shown whenever m.public carries leaderTop —
   // spectators included.
   // The 隐藏 choice is this browser's, remembered across reloads.
@@ -1974,6 +1975,15 @@ function MatchScreen() {
         live=${liveLpNow} spectator=${spectator}
         spectators=${specFacts.list} myId=${myId} isHost=${specFacts.isHost} onRemoveSpectator=${removeSpectator} room=${modRoom}
         held=${hudIn === 'wait'} />
+      ${spectator && pub?.roundReady?.round ? html`
+        <div class="gm__next-round">
+          <span role="status">${pub.roundReady.ready.length} / ${pub.roundReady.total}</span>
+          <${Button} data-testid="watch-next-round" disabled=${nextRoundBusy} onClick=${async () => {
+            const { round, ready } = pub.roundReady;
+            setNextRoundBusy(true);
+            try { await actions.nextRound(round, !ready.includes(myId)); } finally { setNextRoundBusy(false); }
+          }}>${pub.roundReady.ready.includes(myId) ? t('取消准备') : t('准备下一回合')}</${Button}>
+        </div>` : null}
 
       <div class=${cx('gm__bonds', pfBondRings && 'gm__bonds--pf')} style=${pfBondRings || null}>
         <button type="button" class="bonds-toggle" aria-expanded=${!bondsCollapsed} aria-controls="match-bond-strip"

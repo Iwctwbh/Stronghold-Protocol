@@ -355,6 +355,8 @@ export class Match {
     this.gameSpeed = Number.isFinite(opts.combatSpeed) && opts.combatSpeed > 0 ? Math.min(opts.combatSpeed, 200) : GAME_SPEED;
     /** layouts a bot rehearses per prep with the real simulation (bot.js; 0 = heuristic placement only) */
     this.botRehearsal = Number.isInteger(opts.botRehearsal) && opts.botRehearsal >= 0 ? Math.min(opts.botRehearsal, 8) : BOT_REHEARSAL_DEFAULT;
+    this.botForecastEnabled = opts.botForecastEnabled !== false;
+    if (!this.botForecastEnabled) this.botRehearsal = 0;
     this.bot = getBotStrategy(opts.botStrategy ?? env('SP_BOT_STRATEGY'));
     /** per-seat overrides of this.bot (seat → strategy; empty by default — botFor) */
     this.seatBots = getBotStrategySeats(opts.botStrategySeats ?? env('SP_BOT_STRATEGY_SEATS'));
@@ -364,7 +366,7 @@ export class Match {
      * Offer a bot's layout rehearsal to the current host's browser (DESIGN §14): `opts.botRehearsalDelegate`, default
      * off, env SP_BOT_REHEARSAL=host. The server simulates a rehearsal the host did not answer (see MatchRehearsal).
      */
-    this.botRehearsalDelegate = opts.botRehearsalDelegate != null ? !!opts.botRehearsalDelegate : envBotRehearsal();
+    this.botRehearsalDelegate = this.botForecastEnabled && (opts.botRehearsalDelegate != null ? !!opts.botRehearsalDelegate : envBotRehearsal());
     /** wall-clock ms the host has to answer a delegated rehearsal (engine option: tests shorten it) */
     this.botRehearsalDelegateMs = Number.isFinite(opts.botRehearsalDelegateMs) && opts.botRehearsalDelegateMs > 0 ? opts.botRehearsalDelegateMs : REHEARSAL_ANSWER_MS;
     /** the room's current host (opts.hostId; server/lobby.js room.hostId — setHost follows a migration) */
@@ -492,6 +494,7 @@ export class Match {
 
     this.phase = PHASE.LOBBY;
     this.round = 0;
+    this.pendingRound = null;
     this.deadline = 0;
     /** Final Assault / Hidden Core: ms epoch when the overtime drain starts (m.public.overtimeAt) */
     this.overtimeAt = 0;

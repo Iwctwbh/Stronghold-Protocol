@@ -81,6 +81,9 @@ export class MatchSpDraft {
       if (!avail.length) return;
       const fallback = () => this._applyCard(ps, this.botFor(ps).pickCard(this, ps, this.sp.cards, avail));
       if (this.botFor(ps).decide?.(this, ps, { kind: 'card',
+        cards: this.sp.cards,
+        available: avail,
+        choose: idx => this.pickCard(ps, idx),
         valid: () => this.phase === PHASE.SP_DRAFT && token === this._turnToken,
         complete: () => this.sp?.picks[ps.playerId] != null, fallback })) return;
       fallback();

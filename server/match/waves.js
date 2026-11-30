@@ -137,7 +137,7 @@ export function replacedCount(gd, tplKey, n, newKey) {
 }
 
 /** Placeholder key → { slot, cls, fly } (factions.generation.placeholders, else built from templateSlots). */
-function placeholderMap(gd) {
+export function placeholderMap(gd) {
   const g = gen(gd);
   if (g.placeholders && typeof g.placeholders === 'object') return g.placeholders;
   const out = {};

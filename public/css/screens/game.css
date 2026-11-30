@@ -47,6 +47,7 @@
 }
 .gm__loading { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; pointer-events: none; }
 .gm__hud { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.gm__next-round { position: absolute; bottom: 1.5rem; left: 50%; transform: translateX(-50%); pointer-events: auto; display: flex; align-items: center; gap: .6rem; padding: .5rem .8rem; background: rgba(0, 0, 0, .86); color: white; border-radius: .4rem; }
 .gm__hud > * { pointer-events: auto; }
 .gload { align-items: center; justify-content: center; gap: .2rem; }
 

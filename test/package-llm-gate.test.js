@@ -82,7 +82,7 @@ test('the marker wins over a present host, and a dev checkout still registers ex
   assert.equal(BOT_STRATEGIES.external?.id, 'external');
   assert.equal(getBotStrategy('external').id, 'external');
   assert.equal(getBotStrategy('external').decide, EXTERNAL_BOT.decide);
-  assert.deepEqual(Object.keys(BOT_STRATEGIES), ['legacy', 'external', 'ioleta', 'adaptive', 'ioleta-adaptive']);
+  assert.deepEqual(Object.keys(BOT_STRATEGIES), ['legacy', 'external', 'ioleta', 'adaptive', 'ioleta-adaptive', 'simbench-lts-v2-6']);
 });
 
 test('a packaged server boots and plays a bot match while ignoring external-AI settings', { timeout: 120_000 }, async () => {
@@ -106,7 +106,7 @@ test('a packaged server boots and plays a bot match while ignoring external-AI s
     fs.mkdirSync(path.join(stage, 'tools'), { recursive: true });
     for (const name of links) {
       const from = path.join(ROOT, name);
-      if (fs.existsSync(from)) fs.symlinkSync(from, path.join(stage, name));
+      if (fs.existsSync(from)) fs.symlinkSync(from, path.join(stage, name), process.platform === 'win32' ? 'junction' : 'dir');
     }
     omitLlmFromRelease(stage);
     for (const rel of LLM_RELEASE_EXCLUDE) {

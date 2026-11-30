@@ -12,10 +12,13 @@ export const LEGACY_BOT = Object.freeze({
 
 /** @typedef {{ id: string, pickBand: typeof legacy.botPickBand, pickCard: typeof legacy.botPickCard,
  * prepBegin: typeof legacy.botPrepBeginSteps, prepEnd: typeof legacy.botPrepEndSteps,
+ * diyScore?: (match: any, player: any, record: any, unavailable: Set<string>) => number, diyDiverse?: boolean,
+ * infoLoadout?: (match: any, player: any) => Record<string, { skill: number }> | null, diySkill?: (charId: string) => number | undefined,
  * bountyKillChance: typeof legacy.bountyKillChance, decide?: (match: any, player: any, decision: any) => boolean }} BotStrategy */
 /** @typedef {Partial<Omit<BotStrategy, 'id'>> & { id: string, base?: BotStrategy }} BotStrategyDefinition */
 
 const HOOKS = Object.freeze(['pickBand', 'pickCard', 'prepBegin', 'prepEnd', 'bountyKillChance']);
+const OPTIONAL_HOOKS = ['infoLoadout', 'diyScore', 'diySkill'];
 const validId = (id) => typeof id === 'string' && /^[a-z][a-z0-9-]*$/.test(id);
 
 /** Inherit unchanged hooks instead of copying bot.js; validate configuration before a match starts. */
@@ -26,13 +29,24 @@ export function defineBotStrategy(definition) {
   if (!validId(id)) throw new TypeError('Bot strategy: id must be a lowercase identifier (letters, digits, hyphens)');
   if (!base || !validId(base.id) || HOOKS.some((hook) => typeof base[hook] !== 'function')) throw new TypeError(`Bot strategy ${id}: invalid base`);
   for (const key of Object.keys(definition)) {
-    if (key !== 'id' && key !== 'base' && key !== 'decide' && !HOOKS.includes(key)) throw new TypeError(`Bot strategy ${id}: unknown hook ${key}`);
+    if (key !== 'id' && key !== 'base' && key !== 'decide' && key !== 'diyDiverse' && !HOOKS.includes(key) && !OPTIONAL_HOOKS.includes(key)) throw new TypeError(`Bot strategy ${id}: unknown hook ${key}`);
   }
   const out = { id };
   for (const hook of HOOKS) {
     const fn = Object.hasOwn(definition, hook) ? definition[hook] : base[hook];
     if (typeof fn !== 'function') throw new TypeError(`Bot strategy ${id}: ${hook} must be a function`);
     out[hook] = fn;
+  }
+  for (const hook of OPTIONAL_HOOKS) {
+    const fn = definition[hook] ?? base[hook];
+    if (fn === undefined) continue;
+    if (typeof fn !== 'function') throw new TypeError('Bot strategy ' + id + ': ' + hook + ' must be a function');
+    out[hook] = fn;
+  }
+  const diverse = definition.diyDiverse ?? base.diyDiverse;
+  if (diverse !== undefined) {
+    if (typeof diverse !== 'boolean') throw new TypeError('Bot strategy ' + id + ': diyDiverse must be a boolean');
+    out.diyDiverse = diverse;
   }
   const decide = Object.hasOwn(definition, 'decide') ? definition.decide : base.decide;
   if (decide !== undefined) {

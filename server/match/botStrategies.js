@@ -6,9 +6,19 @@ import { EXTERNAL_BOT, llmIntegrationEnabledNow } from './llmGate.js';
 import { ADAPTIVE_BOT, IOLETA_ADAPTIVE_BOT } from './botAdaptive.js';
 import { IOLETA_BOT } from './botIoleta.js';
 
+import { SIMBENCH_LTS, SIMBENCH_VERSION } from '../../shared/roomBots.js';
+import { PLAYER_SURVIVAL_TAIL_GATE_OPENING_PAIR_PROMOTION_BOT as verified } from './simbench/botFinalAssault.js';
+
+const simbench = defineBotStrategy({ id: SIMBENCH_LTS, base: verified });
+
+// Keep the room's rehearsal preference for every hook, including inline public forecasts.
+export function botForVersion(strategy, version) {
+  return strategy.id === SIMBENCH_LTS && version !== SIMBENCH_VERSION ? BOT_STRATEGIES.legacy : strategy;
+}
+
 // Registration does not enable external IO or select an opt-in strategy.
 export const BOT_STRATEGIES = createBotRegistry([...(llmIntegrationEnabledNow && EXTERNAL_BOT ? [EXTERNAL_BOT] : []),
-  IOLETA_BOT, ADAPTIVE_BOT, IOLETA_ADAPTIVE_BOT]);
+  IOLETA_BOT, ADAPTIVE_BOT, IOLETA_ADAPTIVE_BOT, simbench]);
 
 /** @param {string | import('./botStrategyContract.js').BotStrategyDefinition} [selection] */
 export function getBotStrategy(selection = 'legacy', registry = BOT_STRATEGIES) {

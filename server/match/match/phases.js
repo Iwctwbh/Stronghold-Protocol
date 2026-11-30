@@ -20,6 +20,10 @@ export class MatchPhases {
     this.phase = PHASE.INFO_CHECK;
     for (const ps of this.order) if (ps.botControlled) {
       this.pickBotBondGroup(ps);
+      if (ps.isBot && !ps.autoplay) {
+        const loadout = this.botFor(ps).infoLoadout?.(this, ps);
+        if (loadout) ps.setLoadout(loadout, undefined, { allowBot: true, merge: true });
+      }
       ps.infoReady = true;
     }
     // solo: no time limit (the player confirms); co-op: the official 25 s guard
@@ -323,7 +327,12 @@ export class MatchPhases {
   _diyChoice(ps) {
     const limits = this.gd.diyBringLimits;
     const off = this._diyOff();
-    if (ps.isBot && Object.keys(ps.diy || {}).length === 0) ps.synthesizeBotRoster(off, limits);
+    const bot = ps.isBot && !ps.autoplay ? this.botFor(ps) : null;
+    const score = bot?.diyScore;
+    const rank = score ? rec => score(this, ps, rec, off) : null;
+    if (ps.isBot && Object.keys(ps.diy || {}).length === 0) {
+      ps.synthesizeBotRoster(off, limits, rank, bot?.diyDiverse && !this.isSolo && this.gd.regulationBondDraw, bot?.diySkill);
+    }
     const data = this.gd.raw;
     const tierOf = (id) => diySlot(id, data)?.tier ?? null;
     const order = diySlotIds(data);
@@ -334,7 +343,8 @@ export class MatchPhases {
         rank: (id) => {
           const rec = ps._diyRecords.get(id);
           const bonds = Array.isArray(rec?.bonds) ? rec.bonds : [];
-          return { count: bonds.filter((b) => !off.has(b)).length, charId: ps.diy[id]?.charId || '' };
+          const count = rank && rec ? rank(rec) : bonds.filter((b) => !off.has(b)).length;
+          return { count, charId: ps.diy[id]?.charId || '' };
         },
       });
     }

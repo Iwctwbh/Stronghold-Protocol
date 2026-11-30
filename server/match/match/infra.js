@@ -5,6 +5,7 @@
 // effectsMeta.js EffectDispatcher).
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
+import { botForVersion } from '../botStrategies.js';
 import { buildDeployMap } from '../board.js';
 
 export class MatchInfra {
@@ -92,7 +93,7 @@ export class MatchInfra {
   alivePlayers() { return this.order.filter((p) => p.alive); }
 
   /** The strategy that plays a bot-controlled seat: its SP_BOT_STRATEGY_SEATS override, else the match's (#816 P1). */
-  botFor(ps) { return this.seatBots[ps.seat] ?? this.bot; }
+  botFor(ps) { return botForVersion(this.seatBots[ps.seat] ?? this.bot, this.gd.config.version?.id); }
 
   /** All acquisition paths share the regulation ban, including named rewards and grants outside the pool. */
   chessExcluded(rec) {

@@ -602,10 +602,12 @@ export class MatchBoss {
       const eligible = victory && !!this.hiddenBossId && hiddenEligible(this.gd, { layerSum: this.hiddenLayerSum, teamLp: this.teamLp });
       this.later(this.scaled(DELAYS.SETTLE), () => {
         if (eligible) {
-          this.hiddenReached = true;
-          this.bossPool = null;
-          this.tickerText('隐秘核心已解锁', FLOW_TICKER_PRIORITY);
-          this.startRound(this.gd.hiddenRound);
+          this.queueNextRound(this.gd.hiddenRound, () => {
+            this.hiddenReached = true;
+            this.bossPool = null;
+            this.tickerText('隐秘核心已解锁', FLOW_TICKER_PRIORITY);
+            this.startRound(this.gd.hiddenRound);
+          });
         } else {
           this.finish({ victory, reason: victory ? 'victory' : 'defeat' });
         }

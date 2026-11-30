@@ -6,6 +6,8 @@ import { LEGACY_BOT, defineBotStrategy } from '../../server/match/botStrategyCon
 import { getBotStrategy, getBotStrategySeats } from '../../server/match/botStrategies.js';
 import { replayTestMatch, decodeTestTrace } from '../../server/match/testReplay.js';
 import { makeMatch, checkInvariants, giveItem, DATA } from './harness.js';
+import { getVersionData } from '../../server/data.js';
+import { SIMBENCH_LTS, SIMBENCH_VERSION } from '../../shared/roomBots.js';
 import { FakeBattle } from './fakeBattle.js';
 
 const ENV = ['SP_BOT_STRATEGY', 'SP_BOT_STRATEGY_SEATS'];
@@ -166,4 +168,61 @@ test('one external seat creates the one external host; only that seat asks it, w
     assert.deepEqual([...new Set(seats)], [1], JSON.stringify(externalAI));
     assert.deepEqual([...m.externalAI.states.keys()].map((id) => m.players.get(id).seat), asked);
   }
+});
+
+test('SimBench LTS uses the configured seat and skips battle forecasts when disabled', (t) => {
+  cleanEnv(t);
+  const h = bots({ data: getVersionData(SIMBENCH_VERSION), difficulty: 'ABYSS', bots: 4,
+    modeId: 'mode_multi_abyss', botStrategySeats: { 0: SIMBENCH_LTS }, botForecastEnabled: false, botRehearsal: 4 });
+  const { m } = h;
+  t.after(() => m.dispose());
+  const realBattle = m.newBattle.bind(m);
+  let trials = 0;
+  let combats = 0;
+  m.newBattle = (spec, options) => {
+    if (options?.preview) trials++;
+    else combats++;
+    return realBattle(spec, options);
+  };
+  assert.equal(m.botFor(m.order[0]).id, SIMBENCH_LTS);
+  assert.equal(m.botFor(m.order[1]), LEGACY_BOT);
+  m.clientCombat = false;
+  h.start();
+  assert.ok(h.run(() => m.round >= 4));
+  assert.equal(trials, 0);
+  assert.ok(combats > 0);
+  assert.deepEqual(h.logs.error, []);
+});
+
+test('every spectator must ready before the next preparation starts', (t) => {
+  cleanEnv(t);
+  const h = bots({ data: getVersionData(SIMBENCH_VERSION), difficulty: 'ABYSS', bots: 4, modeId: 'mode_multi_abyss',
+    spectators: ['host', 'friend'], hostId: 'host', manualRounds: true, botForecastEnabled: false });
+  const { m } = h;
+  t.after(() => m.dispose());
+  m.clientCombat = false;
+  h.start();
+  assert.ok(h.run(() => m.publicView().roundReady?.round === 2));
+  assert.equal(m.round, 1);
+  assert.equal(m.deadline, 0);
+  const ready = (id, round, on = true) => m.handle(id, { t: 'g.nextRound', round, on });
+  assert.equal(ready('host', 3).error, 'BAD_TARGET');
+  assert.equal(ready('friend', 2).ok, true);
+  assert.equal(m.round, 1);
+  assert.deepEqual(m.publicView().roundReady.ready, ['friend']);
+  assert.equal(ready('friend', 2, false).ok, true);
+  assert.equal(ready('host', 2).ok, true);
+  assert.equal(m.round, 1);
+  assert.equal(ready('friend', 2).ok, true);
+  assert.equal(m.round, 2);
+  assert.equal(ready('friend', 2).error, 'WRONG_PHASE');
+  assert.ok(h.run(() => m.publicView().roundReady?.round === 3));
+  assert.equal(ready('host', 3).ok, true);
+  m.removeSpectator('friend');
+  assert.equal(m.round, 2);
+  assert.deepEqual(m.publicView().roundReady, { round: 3, ready: [], total: 1 });
+  assert.equal(ready('host', 3).ok, true);
+  assert.equal(m.publicView().roundReady, undefined);
+  assert.equal(m.round, 3);
+  assert.deepEqual(h.logs.error, []);
 });

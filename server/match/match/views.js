@@ -80,6 +80,8 @@ export class MatchViews {
       t: 'm.public',
       phase: this.phase,
       round: this.round,
+      ...(this.pendingRound ? { roundReady: { round: this.pendingRound.round,
+        ready: [...this.pendingRound.ready], total: this.spectators.size } } : {}),
       lastRound: this.gd.lastRound,
       deadline: this.deadline,
       serverNow: this.sched.now(),

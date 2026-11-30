@@ -288,3 +288,33 @@ configuration, seeds, version and commands to reproduce them, are in the
 
 Legacy and adaptive prep retain §35.63 `spendDown` between advisor spending and freezing, without another yield.
 [ASSUMED] Ioleta procurement owns its refresh budget and omits that legacy sweep. Framework by @HankDUMPLINGZhong; strategies by @Lidong1793.
+
+## Room AI settings
+
+In co-op the host can choose a built-in strategy per AI seat before starting. The room registry permits only local presets.
+SimBench LTS v2.6 is the R931 snapshot for 规程·序列Ⅰ. It uses the match’s normal draft, economy and move actions.
+The room rehearsal switch controls regular layout rehearsal and the LTS’s inline battle forecasts. The AI uses its
+native heuristics when forecasts are off. See [the deployment guide](DEPLOY.md) for the four-AI spectator room.
+
+### Maintaining the SimBench preset
+
+To change the existing preset, edit the relevant module under `server/match/simbench/`. Its engine-facing entry point is
+`botFinalAssault.js` (R931's registered hooks and late-game policy), and the shared decision logic is in `bot.js`.
+
+| Area | Files in `server/match/simbench/` |
+| --- | --- |
+| Draft and opening fit | `botCoopDraft.js`, `botDraftFit.js` |
+| Economy, shop priorities and preparation | `bot.js`, `botPrep.js` |
+| Bonds, squad composition and layer plans | `botBondGroups.js`, `botBondLineup.js`, `botHiddenLayers.js`, `botVisiblePrepLayers.js` |
+| Map, placement, facing and skill coverage | `botFormationCandidates.js`, `botWaveFormation.js`, `botChenSword.js` |
+| Public pool and enemy observations, forecasts and bounty comparisons | `botVisiblePool.js`, `botVisibleWave.js`, `botBountyPreview.js`, `rehearsal.js` |
+| Snapshot hook normalization | `botStrategyContract.js` |
+
+For a new selectable preset, add its strategy definition and register it in `server/match/botStrategies.js`.
+Add its ID, label and version availability to `shared/roomBots.js` and its label to the packs under
+`public/i18n/`. Verify registration and per-seat dispatch in `test/match/bot-strategies.test.js` and
+`test/match/bot-strategy-seats.test.js`.
+
+Keep forecasts detached from the live battle and use the player's information boundary. The live seed, wave selection,
+shop draws and refresh rules are owned by the match engine. Strategy changes can choose different legal actions,
+including when to refresh.

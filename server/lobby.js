@@ -235,6 +235,7 @@
 
 import { aiTakeover, resetAiTakeover, reconcileAiTakeover, afterReconcile } from './aiTakeover.js';
 import { randomBytes, randomInt } from 'node:crypto';
+import { roomBotStrategies, SIMBENCH_LTS, SIMBENCH_VERSION } from '../shared/roomBots.js';
 import { DIFFICULTIES, ERR, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, modeIdFor } from '../shared/constants.js';
 import { checkLoadout, checkLoadoutOps, cultivationCharIds, checkNotOwned, checkDiyPicks, charPotentialChanges, checkSkinSelection, operatorCharIds } from '../shared/protocol.js';
 import { encode, isErrCode, sendRaw, sendSession } from './net.js';
@@ -292,7 +293,7 @@ const matchAnswer = (res) => (res && typeof res === 'object' && res.error
 const noopLog = { info() {}, warn() {}, error() {}, debug() {} };
 
 /**
- * @typedef {{ seat: number, playerId: string, name: string, isBot: boolean, ready: boolean,
+ * @typedef {{ seat: number, playerId: string, name: string, isBot: boolean, ready: boolean, botStrategy?: string,
  *             connected: boolean, left: boolean, loadout?: Record<string, { skill: number, module: string|null }> | null,
  *             ops?: Readonly<Record<string, { potential: number, cultivate: number }>> | null,
  *             notOwned?: readonly string[] | null, diy?: Readonly<Record<string, DiyLoadout>> | null,
@@ -419,6 +420,9 @@ export class Room {
     this.modeId = null;
     /** @type {string | null} */
     this.hostId = null;
+    this.aiSpectator = false;
+    /** @type {boolean | undefined} */
+    this.botForecast = undefined;
     /** @type {(Seat | null)[]} */
     this.seats = new Array(MAX_SEATS).fill(null);
     /** @type {{ playerId: string, name: string, connected: boolean, content?: 'ready' | 'failed' | null, contentGen?: number }[]} spectator seats, ≤ MAX_SPECTATORS (header) */
@@ -483,6 +487,8 @@ export class Room {
   /** Humans that have not departed, in seat order. @returns {Seat[]} */
   activeHumans() { return this.seats.filter((s) => s && !s.isBot && !s.left); }
 
+  humanMembers() { return this.aiSpectator ? this.spectators : this.activeHumans(); }
+
   /**
    * `room.state` frame (DESIGN §8.1) plus `inMatch`.
    * @param {number} [now] the lobby's clock (an open version vote's remainingMs)
@@ -496,11 +502,14 @@ export class Room {
       mode: this.mode,
       difficulty: this.difficulty,
       aiPicksLast: this.aiPicksLast,
+      ...(this.aiSpectator ? { aiSpectator: true } : {}),
+      ...(this.botForecast !== undefined ? { botForecast: this.botForecast } : {}),
       inMatch: !!this.match,
       seats: this.seats.map((s) => (s
         ? { seat: s.seat, playerId: s.playerId, name: s.name, isBot: s.isBot, ready: s.ready, connected: s.connected && !s.left,
           // a room with gameplay plugins (header "Gameplay plugins"): has this player's page loaded and checked its content?
           ...(this.needsContent && !s.isBot ? { content: s.content || 'loading' } : {}),
+          ...(s.isBot && s.botStrategy && roomBotStrategies(this.version).includes(s.botStrategy) ? { botStrategy: s.botStrategy } : {}),
           // 名片干员 (room.card): only a human seat with a card carries the key
           ...(!s.isBot && s.card ? { card: s.card } : {}),
           // 干员皮肤 (room.skins, PUBLIC like Match.publicView().players[].skins): the seat card's outfit (header);
@@ -841,6 +850,8 @@ export class Lobby {
       case 'room.aiRequest':
       case 'room.aiVote': return aiTakeover(this, session, msg);
       case 'room.addBot': return this.addBot(session);
+      case 'room.setBotStrategy': return this.setBotStrategy(session, msg);
+      case 'room.setBotForecast': return this.setBotForecast(session, msg);
       case 'room.removeBot': return this.removeBot(session, msg);
       case 'room.kick': return this.kick(session, msg);
       case 'room.start': return this.start(session);
@@ -950,7 +961,8 @@ export class Lobby {
   // room.* handlers
   // ---------------------------------------------------------------------------------------------------
 
-  create(session, { mode, difficulty: asked, test, version: askedVersion, soloUnlimited, modeId: askedMode } = {}) {
+  create(session, { mode, difficulty: asked, test, version: askedVersion, soloUnlimited, modeId: askedMode, aiSpectator } = {}) {
+    if (aiSpectator && mode !== 'coop') return fail(ERR.BAD_MSG, 'AI spectator rooms require co-op');
     // A test room exists only when the process switch allowed it. The check runs before the room is built.
     if (test === true && this.testEnabled !== true) return fail(ERR.TEST_DISABLED);
     // the official version (header "Official versions"): left out, the server's default
@@ -966,7 +978,7 @@ export class Lobby {
     if (this.rooms.size >= this.opts.maxRooms) return fail(ERR.INTERNAL, 'too many rooms');
     const key = session.limitKey || null;
     // The room being left disappears with this create when the creator is its only human (a spectator is none).
-    const leaving = !!cur && cur.activeHumans().length === 1 && !cur.spectatorOf(session.playerId);
+    const leaving = !!cur && cur.humanMembers().length === 1 && (cur.aiSpectator || !cur.spectatorOf(session.playerId));
     if (key && this.opts.maxRoomsPerAddr > 0) {
       if (this.countRooms((r) => r.ownerKey === key) - (leaving && cur.ownerKey === key ? 1 : 0) >= this.opts.maxRoomsPerAddr) {
         this.limitWarn(`room limit (${this.opts.maxRoomsPerAddr}) reached for ${session.addr}`);
@@ -981,7 +993,7 @@ export class Lobby {
     if (fixed) {
       const taken = this.rooms.get(fixed);
       const mine = cur && cur.seatOf(session.playerId);
-      const onlyMe = mine && cur.activeHumans().length === 1;
+      const onlyMe = mine && cur.humanMembers().length === 1;
       if (taken && !(taken === cur && onlyMe)) {
         return fail(ERR.ROOM_CODE_TAKEN, 'the fixed alliance key is in use');
       }
@@ -1022,7 +1034,11 @@ export class Lobby {
     room.content = initial;
     if (initial !== this.baseContent(version)) this.holdContent(initial);
     room.ownerKey = key;
-    room.seats[0] = this.humanSeat(0, session, room);
+    room.aiSpectator = aiSpectator === true;
+    if (room.aiSpectator) {
+      room.spectators.push({ playerId: session.playerId, name: session.name, connected: session.connected });
+      for (let seat = 0; seat < room.seats.length; seat++) this.fillBotSeat(room, seat);
+    } else room.seats[0] = this.humanSeat(0, session, room);
     room.hostId = session.playerId;
     this.rooms.set(code, room);
     session.roomCode = code;
@@ -1039,6 +1055,7 @@ export class Lobby {
     if (!room) return fail(ERR.ROOM_NOT_FOUND);
     if (room.test && testAck !== true) return fail(ERR.TEST_CONFIRM);
     const cur = this.roomOf(session);
+    if (room.aiSpectator) return this.spectate(session, { code, testAck });
     // idempotent for members; a spectator of this room goes on below: it may take a free player seat (header)
     if (cur === room && !room.spectatorOf(session.playerId)) { this.sendState(room, session); return OK; }
     if (cur && cur.match) return fail(ERR.ROOM_STARTED, 'leave your running match first');
@@ -1180,6 +1197,7 @@ export class Lobby {
   setAiTakeover(session, { on }) {
     const room = this.roomOf(session);
     if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.aiSpectator) return fail(ERR.BAD_TARGET);
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (room.match) return fail(ERR.ROOM_STARTED);
     if (room.mode === 'solo' || (on && room.modded)) return fail(ERR.BAD_TARGET);
@@ -1514,7 +1532,7 @@ export class Lobby {
   proposeVersion(session, { version }) {
     const room = this.roomOf(session);
     if (!room) return fail(ERR.NOT_IN_ROOM);
-    if (room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
+    if (!room.aiSpectator && room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (room.match) return fail(ERR.ROOM_STARTED);
     if (!this.versionEnabled(version)) return fail(ERR.VERSION_UNKNOWN);
@@ -1534,7 +1552,7 @@ export class Lobby {
       if ('error' in r) return fail(ERR.VERSION_UNSUPPORTED, `the room's plugins do not apply to ${version}: ${r.detail || r.error}`);
     }
     this.dropReplay(room, session.playerId);
-    if (humans.length === 1) return this.applyVersion(room, version, 'alone');
+    if (room.aiSpectator || humans.length === 1) return this.applyVersion(room, version, 'alone');
     room.versionVoteSeq = room.versionVoteSeq >= 2 ** 31 ? 1 : room.versionVoteSeq + 1;
     const id = room.versionVoteSeq;
     const ms = Math.max(0, Number(this.opts.versionVoteMs) || 0);
@@ -1679,11 +1697,41 @@ export class Lobby {
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo rooms cannot have AI teammates');
     const idx = room.freeSeat();
     if (idx < 0) return fail(ERR.ROOM_FULL);
+    this.fillBotSeat(room, idx);
+    this.broadcastState(room);
+    return OK;
+  }
+
+  fillBotSeat(room, idx) {
     const used = new Set(room.seats.filter((s) => s && s.isBot).map((s) => s.name));
     const name = BOT_NAMES.find((n) => !used.has(n)) || `AI·${idx + 1}`;
     let playerId;
     do playerId = 'ai_' + randomBytes(4).toString('hex'); while (room.seatOf(playerId));
-    room.seats[idx] = { seat: idx, playerId, name, isBot: true, ready: true, connected: true, left: false };
+    const botStrategy = room.aiSpectator ? (room.version === SIMBENCH_VERSION ? SIMBENCH_LTS : 'legacy') : undefined;
+    room.seats[idx] = { seat: idx, playerId, name, isBot: true, ready: true, connected: true, left: false,
+      ...(botStrategy ? { botStrategy } : {}) };
+  }
+
+  setBotStrategy(session, { seat, strategy }) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (room.match) return fail(ERR.ROOM_STARTED);
+    const target = room.seats[seat];
+    if (!target?.isBot || (strategy !== 'default' && !roomBotStrategies(room.version).includes(strategy))) return fail(ERR.BAD_TARGET);
+    if (strategy === 'default') delete target.botStrategy;
+    else target.botStrategy = strategy;
+    this.broadcastState(room);
+    return OK;
+  }
+
+  setBotForecast(session, { on }) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.mode !== 'coop') return fail(ERR.BAD_TARGET);
+    room.botForecast = on;
     this.broadcastState(room);
     return OK;
   }
@@ -1732,7 +1780,7 @@ export class Lobby {
     if (room.match) return fail(ERR.ROOM_STARTED);
     if (room.versionVote) return fail(ERR.VERSION_VOTE);
     const humans = room.activeHumans();
-    if (room.content?.trusted && humans.some(s => s.consentCs !== room.content.cs)) return fail(ERR.PLUGIN_CONSENT);
+    if (room.content?.trusted && (room.aiSpectator || humans.some(s => s.consentCs !== room.content.cs))) return fail(ERR.PLUGIN_CONSENT);
     for (const s of humans) {
       if (s.playerId !== room.hostId && (!s.connected || !s.ready)) return fail(ERR.NOT_READY);
     }
@@ -1740,7 +1788,10 @@ export class Lobby {
     // its content (the host's too)
     if (room.needsContent && humans.some((s) => s.content !== 'ready')) return fail(ERR.CONTENT_NOT_READY);
     const bots = room.seats.filter((s) => s && s.isBot);
-    if (humans.length < 1 || (room.mode === 'solo' && (humans.length !== 1 || bots.length > 0))) {
+    if (room.aiSpectator && room.needsContent && room.spectatorOf(session.playerId)?.content !== 'ready') return fail(ERR.CONTENT_NOT_READY);
+    const validSeats = room.aiSpectator ? bots.length === MAX_SEATS : humans.length >= 1
+      && (room.mode !== 'solo' || (humans.length === 1 && bots.length === 0));
+    if (!validSeats) {
       return fail(ERR.BAD_MSG, 'invalid seat configuration');
     }
     const key = session.limitKey || null;
@@ -2068,6 +2119,8 @@ export class Lobby {
     if (room.versionVote) this.voidVersionVote(room, 'members');
     const host = room.seatOf(room.hostId);
     if (host) host.ready = true;
+    const botStrategySeats = Object.fromEntries(room.seats.filter((seat) => seat?.isBot && (seat.botStrategy || room.aiSpectator))
+      .map((seat) => [seat.seat, roomBotStrategies(room.version).includes(seat.botStrategy) ? seat.botStrategy : 'legacy']));
     // the room's data: its content set's in a room with gameplay plugins (header "Gameplay plugins")
     const data = this.dataFor(room);
     const seats = room.seats.filter(Boolean).map((s) => {
@@ -2102,8 +2155,11 @@ export class Lobby {
         // 「AI 队友最后选择」 (GitHub #338): fixed for the match
         aiPicksLast: room.mode !== 'solo' && room.aiPicksLast === true,
         seats,
+        ...(Object.keys(botStrategySeats).length ? { botStrategySeats } : {}),
+        ...(room.botForecast !== undefined ? { botForecastEnabled: room.botForecast } : {}),
         // the spectator seats (header): watched like eliminated players, never players
         spectators: room.spectators.map((s) => s.playerId),
+        ...(room.aiSpectator ? { manualRounds: true } : {}),
         // the room's host: the current executor of a delegated bot layout rehearsal (DESIGN §14; setHost follows a
         // migration while the match runs)
         hostId: room.hostId,
@@ -2186,9 +2242,9 @@ export class Lobby {
       if (!s.connected) this.startGrace(room, s);
     }
     for (const s of room.spectators) if (!s.connected) this.startGrace(room, s);
-    const host = room.hostId ? room.seatOf(room.hostId) : null;
+    const host = room.hostId ? room.seatOf(room.hostId) || (room.aiSpectator ? room.spectatorOf(room.hostId) : null) : null;
     if (!host || host.isBot || host.left) this.migrateHost(room);
-    if (room.activeHumans().length === 0) this.disposeRoom(room, 'empty');
+    if (room.humanMembers().length === 0) this.disposeRoom(room, 'empty');
     else {
       this.broadcastState(room);
       // its plugins changed on disk during the match: the host can apply them again now
@@ -2343,8 +2399,8 @@ export class Lobby {
       this.removeMember(room, session.playerId);
       return OK;
     }
-    // a spectator only watches (header): nothing else of it ever reaches the match
-    if (msg.t !== 'g.watch' && !(room.test && msg.t === 'g.test') && room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
+    const spectatorControl = room.aiSpectator && msg.t === 'g.nextRound';
+    if (msg.t !== 'g.watch' && !spectatorControl && !(room.test && msg.t === 'g.test') && room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
     let res;
     try {
       res = room.match.handle(session.playerId, msg);
@@ -2476,7 +2532,7 @@ export class Lobby {
     }
     if (room.disposed) return; // onLeave may have ended the match and emptied the room
     if (room.hostId === playerId) this.migrateHost(room);
-    if (room.activeHumans().length === 0) this.disposeRoom(room, 'empty');
+    if (room.humanMembers().length === 0) this.disposeRoom(room, 'empty');
     else this.broadcastState(room);
   }
 
@@ -2490,13 +2546,17 @@ export class Lobby {
     room.spectators.splice(i, 1);
     if (room.disposed) return true;
     this.callMatch(room, 'removeSpectator', playerId);
+    if (room.aiSpectator) {
+      if (!room.spectators.length) { this.disposeRoom(room, 'empty'); return true; }
+      if (room.hostId === playerId) this.migrateHost(room);
+    }
     this.broadcastState(room);
     return true;
   }
 
   /** Lowest-seat connected human becomes host (else lowest-seat human, else null). */
   migrateHost(room) {
-    const humans = room.activeHumans();
+    const humans = room.humanMembers();
     const pick = humans.find((s) => s.connected) || humans[0] || null;
     const prev = room.hostId;
     room.hostId = pick ? pick.playerId : null;

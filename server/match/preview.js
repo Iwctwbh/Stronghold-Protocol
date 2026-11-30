@@ -2,12 +2,23 @@
 import { computeBonds } from './bondsMeta.js';
 
 /** A candidate never occupies the live board, even between scheduler yields. No recompute() side effects. */
-export function previewPlayer(ps, board = ps.board) {
+export function previewPlayer(ps, board = ps.board, swaps = []) {
   const copy = Object.create(ps);
   copy.board = structuredClone(board);
   const deployed = new Set([...copy.board.values()].map((p) => p.uid));
   copy.hand = structuredClone(ps.hand.map((p) => p && deployed.has(p.uid) ? null : p));
   copy.temp = structuredClone(ps.temp.map((p) => p && deployed.has(p.uid) ? null : p));
+  // A candidate that swaps a board chess with a reserve chess also puts the
+  // replaced operator into the incoming one's slot (player/placement.js).
+  for (const [outUid, inUid] of swaps) {
+    if (deployed.has(outUid) || !deployed.has(inUid)) continue;
+    const outgoing = ps.find(outUid);
+    const incoming = ps.find(inUid);
+    if (outgoing?.area !== 'board' || outgoing.piece.kind !== 'chess' || incoming?.piece?.kind !== 'chess') continue;
+    if (incoming.area === 'hand' || incoming.area === 'temp') {
+      copy[incoming.area][incoming.idx] = structuredClone(outgoing.piece);
+    }
+  }
   copy.bonds = computeBonds(ps.gd, copy);
   // battleInput checks deployment legality; the planner already used this map. Do not evict live pieces or dirty views.
   const map = ps.m.deployMapFor(ps, ps.m.deployFieldOf(ps));

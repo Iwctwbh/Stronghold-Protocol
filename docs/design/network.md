@@ -519,3 +519,17 @@ Live display hosts opt into Battle `resourceNumbers`; optional `b.ev` tuples are
 `['resource', unitId, 'cost'|'sp', actualSignedDelta, reason]`. They carry post-settlement receipts, never mutable
 SP requests or bar differences sampled by the renderer. These cosmetic events may be dropped when stale; they
 change no gameplay state and are absent from headless/golden observation. See [§37.3](../history/0.4.0.md).
+
+### Four-AI co-op spectator rooms
+
+A co-op room created with room.create and aiSpectator: true fills the four battle seats with AI and puts the creator
+into the first of two spectator seats. The spectator host may start, configure the AI seats or change the room’s version
+before starting. The other spectator may use room.spectate or room.join. Both routes reserve a spectator seat.
+Spectators get the existing public match and watch frames without gameplay authority. The host migrates on departure.
+The room closes when the last spectator leaves.
+
+room.setBotStrategy takes a seat and a registered local strategy. The default value clears the override.
+room.setBotForecast takes an on flag and switches AI battle rehearsal. Both commands are host-only and pre-match.
+The room broadcasts the explicit preferences in room.state and sends them to the authoritative match host.
+
+四 AI 观战房由房主点击「开始模拟」开启首回合。之后每回合结算完，所有观战者都点击「准备下一回合」才进入下一轮准备。观战者可取消准备。符合条件时，隐秘核心也在此处等待。

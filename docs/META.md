@@ -1422,3 +1422,11 @@ it returns false for another location or a failed stow (reattaching on failure),
 The Stainless `SERVER_UPGRADE_SELF_EQUIP` handler walks a snapshot of carried items, upgrades valid normal items,
 returns each one and restores its old id if the return fails. UID, metadata and stock provenance remain attached to
 the original item. See [the match rule and footage](design/match.md#stainless-upgraded-equipment-return).
+
+### Spectator-hosted AI matches
+
+The co-op lobby can fill all four battle seats with AI and keep the host in a spectator seat. The match takes the room’s
+per-seat strategy overrides and rehearsal preference. Spectators use the existing watch and reconnect paths. The lobby
+owns host migration and disposes the room when its last spectator leaves.
+
+四 AI 观战房由房主点击「开始模拟」开启首回合。之后每回合结算完，所有观战者都点击「准备下一回合」才进入下一轮准备。观战者可取消准备。符合条件时，隐秘核心也在此处等待。

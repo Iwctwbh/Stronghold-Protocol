@@ -11,9 +11,11 @@ import { spectateSwitchReason } from '../public/js/screens/room.js';
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 const ok = (r) => assert.deepEqual(r, { ok: true });
 
-function setup(t, mode = 'coop') {
+function setup(t, mode = 'coop', aiSpectator = false) {
+  let matchOptions;
+  class CapturingMatch extends StubMatch { constructor(opts) { super(opts); matchOptions = opts; } }
   const registry = new SessionRegistry();
-  const lobby = new Lobby({ registry, getData, MatchClass: StubMatch, log: quiet });
+  const lobby = new Lobby({ registry, getData, MatchClass: CapturingMatch, log: quiet });
   t.after(() => lobby.shutdown());
   const frames = new Map();
   const player = (name) => {
@@ -25,14 +27,14 @@ function setup(t, mode = 'coop') {
     return session;
   };
   const host = player('Host');
-  ok(lobby.create(host, { mode, difficulty: 'FUNNY' }));
+  ok(lobby.create(host, { mode, difficulty: 'FUNNY', ...(aiSpectator ? { aiSpectator } : {}) }));
   const room = lobby.roomOf(host);
   const join = (name) => {
     const session = player(name);
     ok(lobby.join(session, { code: room.code }));
     return session;
   };
-  return { lobby, room, host, player, join, frames };
+  return { lobby, room, host, player, join, frames, matchOptions: () => matchOptions };
 }
 
 test('a player switches in place, retries idempotently and sits back with saved settings but not ready', (t) => {
@@ -165,4 +167,30 @@ test('the spectate button and the error text use the same online-human and full-
   assert.equal(describeError({ code: ERR.ROOM_FULL, detail: 'solo room' }), '房间已满');
   assert.equal(describeError({ code: ERR.NOT_READY }), '仍有玩家未就绪');
   assert.equal(describeError({ code: ERR.ROOM_FULL }), '房间已满');
+});
+
+test('two spectators launch four independently configured AI seats', (t) => {
+  const { lobby, room, host, join, player, matchOptions } = setup(t, 'coop', true);
+  const guest = join('Guest');
+  assert.equal(room.seatOf(host.playerId), null);
+  assert.equal(room.seatOf(guest.playerId), null);
+  assert.deepEqual(room.spectators.map(s => s.playerId), [host.playerId, guest.playerId]);
+  assert.equal(lobby.spectate(player('Third'), { code: room.code }).error, ERR.ROOM_FULL);
+  assert.equal(lobby.setBotStrategy(guest, { seat: 1, strategy: 'adaptive' }).error, ERR.NOT_HOST);
+  assert.equal(lobby.setBotStrategy(host, { seat: 1, strategy: 'external' }).error, ERR.BAD_TARGET);
+  ok(lobby.setBotStrategy(host, { seat: 1, strategy: 'adaptive' }));
+  ok(lobby.setBotStrategy(host, { seat: 2, strategy: 'ioleta' }));
+  ok(lobby.setBotForecast(host, { on: false }));
+  assert.equal(room.toState().botForecast, false);
+  assert.equal(room.toState().seats[2].botStrategy, 'ioleta');
+  ok(lobby.start(host));
+  assert.deepEqual(matchOptions().botStrategySeats, { 0: 'legacy', 1: 'adaptive', 2: 'ioleta', 3: 'legacy' });
+  assert.equal(matchOptions().botForecastEnabled, false);
+  assert.ok(matchOptions().seats.every(s => s.isBot));
+  assert.deepEqual(matchOptions().spectators, [host.playerId, guest.playerId]);
+  lobby.removeMember(room, host.playerId);
+  assert.equal(room.hostId, guest.playerId);
+  assert.equal(lobby.rooms.get(room.code), room);
+  lobby.removeMember(room, guest.playerId);
+  assert.equal(lobby.rooms.has(room.code), false);
 });

@@ -3,10 +3,10 @@
 // view carries) and RESULT (finish: m.result to every human still here, onEnd).
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
-import { PHASE, layerGainRoom } from '../../../shared/constants.js';
+import { ERR, PHASE, layerGainRoom } from '../../../shared/constants.js';
 import { uniteSurvivors } from '../unite.js';
 import { buildResult } from '../results.js';
-import { FLOW_TICKER_PRIORITY, DELAYS } from './common.js';
+import { FLOW_TICKER_PRIORITY, DELAYS, fail, OK } from './common.js';
 import { msg } from '../../../shared/i18n.js';
 import { onSettle, resetRoundCounters } from '../botEmotes.js';
 import { creditedKillsOf } from '../../sim/spec.js';
@@ -143,7 +143,29 @@ export class MatchSettle {
   afterSettle() {
     if (!this.alivePlayers().length) { this.finish({ victory: false, reason: 'eliminated' }); return; }
     resetRoundCounters(this); // AI bot merge-counter resets each round (server/match/botEmotes.js)
-    this.startRound(this.round + 1);
+    this.queueNextRound(this.round + 1);
+  }
+
+  queueNextRound(round, start = () => this.startRound(round)) {
+    if (!this.opts.manualRounds) { start(); return; }
+    this.pendingRound = { round, start, ready: new Set() };
+    this.deadline = 0;
+    this.markPublic();
+  }
+
+  nextRound(ps, round, on) {
+    if (!this.opts.manualRounds || !ps.spectator || !this.spectators.has(ps.playerId)) return fail(ERR.SPECTATOR);
+    const pending = this.pendingRound;
+    if (!pending || this.ended || this.disposed) return fail(ERR.WRONG_PHASE);
+    if (round !== pending.round) return fail(ERR.BAD_TARGET);
+    if (on) pending.ready.add(ps.playerId);
+    else pending.ready.delete(ps.playerId);
+    this.markPublic();
+    if (on && [...this.spectators.keys()].every(id => pending.ready.has(id))) {
+      this.pendingRound = null;
+      pending.start();
+    }
+    return OK;
   }
 
   finish({ victory, hiddenCleared = false, reason = 'defeat' }) {
