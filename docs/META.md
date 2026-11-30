@@ -283,7 +283,7 @@ player) sends no `g.watch` (it would be refused with `BAD_TARGET 'no such field'
 teammate's battle after the own one gets the watched field again (`_resendBattle`, `b.start watch: true`); the fresh
 screen adopts it as the watched field once per battle (`battle/observe.js resumedWatch`: a living player's teammate
 normal battle in COMBAT, first seen while watching nothing), so the observing pill, 返回战场 and the own row work again.
-Before a co-op match, a seated human can switch to a free spectator seat without leaving the room (#76). Another connected human must remain seated; a disconnected seat does not count, and the switch is refused (`NOT_READY`, detail `at least one player must remain seated`) rather than handing the host to that seat. Bots do not keep a room alive. A host hands over by the existing connected-human-first rule when someone online remains. The spectator record keeps that seat's `content` and `contentGen`, so a loadout sent while watching a room that needs its content stays stamped with the room's cs. Returning to a free player seat retains session preferences but requires readiness and any content consent again (the new seat's content report starts over); an active version vote is cancelled by either change of player membership. Running matches do not allow this role change. A full spectator strip answers `ROOM_FULL` with detail `no free spectator seat`; a solo room stays `ROOM_FULL` with detail `solo room`.
+Before a co-op match, a seated human can click a free spectator seat to switch roles and free their former battle seat. The room can stay open with spectators alone. Host migration prefers a connected seated player, then a connected spectator. The spectator record keeps the player’s content report and session preferences. Returning via room.join takes a free player seat with readiness and content consent reset. Changing player membership cancels a version vote. Running matches refuse a role switch, and solo rooms have no spectator seats.
 
 Spectator seats (a remake feature, community report #26; server/lobby.js): `opts.spectators` / `addSpectator(id)` register
 a spectator — no PlayerState, a stand-in with `alive: false` — that every watch path treats like an eliminated human
@@ -1431,4 +1431,4 @@ owns host migration and disposes the room when its last spectator leaves.
 
 四 AI 观战房自动进入每轮整备。每轮 AI 整备完成后，所有观战者都点「准备就绪」才开战。观战者可以取消准备。首回合和隐秘核心也走同样的流程。
 
-四 AI 房间的出战设置可选 AI 操作显示间隔（0、100、250、500 毫秒，默认 100）。观战画面的悬浮日志可切换席位，查看开局策略、商店开张与刷新、采购、升本和策略主动技能。该间隔仅控制界面播放速度。
+「同盟设置」包含 AI 战前预演开关和 AI 操作显示间隔（0、100、250、500 毫秒，默认 100）。观战画面的悬浮日志可切换席位，查看开局策略、商店开张与刷新、采购、升本和策略主动技能。该间隔仅控制界面播放速度。
