@@ -349,6 +349,7 @@ span.settle__nexticon .icon { width: .34rem; height: .34rem; }
 .tchip--cup { color: #ffad3a; box-shadow: inset 0 0 0 2px rgba(255, 150, 40, .45); }
 .steam__none { position: absolute; left: 0; right: 0; top: 4rem; text-align: center; color: #7d8583; }
 /* the 结算 tab plugin slot (result.tab): a panel at the top right, over the last card when a plugin fills it */
+.steam__export { position: absolute; z-index: 4; right: .4rem; top: .12rem; min-height: .46rem; padding: 0 .18rem; font-size: calc(.18 * var(--t)); }
 .steam__slot { position: absolute; right: .3rem; top: .2rem; z-index: 3; width: 3.2rem; max-height: 8.6rem; overflow: auto; }
 
 .steam__barbg { top: 9.15rem; }

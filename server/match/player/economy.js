@@ -251,6 +251,7 @@ export class PlayerEconomy {
     this.stats.buys++;
     this.round.buys++;
     this.m.dispatch(this, 'onBuy', { piece, slot, price, kind: slot.kind });
+    this.m.logBotOperation?.(this, 'buy', { id: slot.id, item: slot.kind === 'item', slot: slotIdx, price });
     this._afterSpend(price, 'buy');
     this.recompute();
     return OK;
@@ -271,8 +272,15 @@ export class PlayerEconomy {
     this.round.refreshes++;
     this.m.dispatch(this, 'onRefresh', { slots: this.shop.slots, free, price });
     this._afterSpend(price, 'refresh');
+    this.logBotShop('refresh', price);
     this.dirty();
     return OK;
+  }
+
+  logBotShop(kind, price = 0) {
+    if (!this.botControlled) return;
+    const slots = this.shop.slots.map(s => s && !s.sold ? { id: s.id, item: s.kind === 'item' } : null);
+    this.m.logBotOperation(this, kind, { slots, price, level: this.shop.level });
   }
 
   freeze() {
@@ -296,6 +304,7 @@ export class PlayerEconomy {
     this.m.tickerFor('SHOP_LEVEL', [this.name, String(this.shop.level)], { playerId: this.playerId, param: String(this.shop.level) });
     this.m.dispatch(this, 'onLevelUp', { level: this.shop.level, price });
     this._afterSpend(price, 'levelUp');
+    this.logBotShop('level', price);
     this.dirty();
     return OK;
   }

@@ -6,6 +6,8 @@ import { LEGACY_BOT, defineBotStrategy } from '../../server/match/botStrategyCon
 import { getBotStrategy, getBotStrategySeats } from '../../server/match/botStrategies.js';
 import { replayTestMatch, decodeTestTrace } from '../../server/match/testReplay.js';
 import { makeMatch, checkInvariants, giveItem, DATA } from './harness.js';
+import { getVersionData } from '../../server/data.js';
+const REGULATION = 'act3autochess@V3_1';
 import { FakeBattle } from './fakeBattle.js';
 
 const ENV = ['SP_BOT_STRATEGY', 'SP_BOT_STRATEGY_SEATS'];
@@ -166,4 +168,158 @@ test('one external seat creates the one external host; only that seat asks it, w
     assert.deepEqual([...new Set(seats)], [1], JSON.stringify(externalAI));
     assert.deepEqual([...m.externalAI.states.keys()].map((id) => m.players.get(id).seat), asked);
   }
+});
+
+test('every spectator must ready during prep before an AI battle starts', (t) => {
+  cleanEnv(t);
+  const h = bots({ data: getVersionData(REGULATION), difficulty: 'ABYSS', bots: 4, modeId: 'mode_multi_abyss',
+    spectators: ['host', 'friend'], hostId: 'host', manualRounds: true, botForecastEnabled: false });
+  const { m } = h;
+  t.after(() => m.dispose());
+  m.clientCombat = false;
+  const ready = (id, round, on = true) => m.handle(id, { t: 'g.spectatorReady', round, on });
+  h.start();
+  assert.ok(h.run(() => m.phase === 'PREP'));
+  assert.equal(m.round, 1);
+  assert.equal(ready('host', 1).error, 'WRONG_PHASE');
+  assert.ok(h.run(() => m.publicView().roundReady?.round === 1));
+  assert.equal(m.deadline, 0);
+  assert.ok(m.order.every(ps => ps.ready));
+  const events = m.publicView().botOps.events;
+  assert.equal(events.filter(e => e.kind === 'band').length, 4);
+  assert.equal(events.filter(e => e.kind === 'shop').length, 4);
+  assert.ok(events.some(e => e.kind === 'buy' && e.id));
+  assert.equal(ready('host', 2).error, 'BAD_TARGET');
+  assert.equal(ready('host', 1).ok, true);
+  assert.equal(m.phase, 'PREP');
+  assert.equal(ready('host', 1, false).ok, true);
+  assert.equal(ready('friend', 1).ok, true);
+  assert.equal(m.phase, 'PREP');
+  assert.deepEqual(m.publicView().roundReady.ready, ['friend']);
+  assert.equal(ready('host', 1).ok, true);
+  assert.ok(h.run(() => m.phase === 'COMBAT'));
+  assert.equal(ready('host', 1).error, 'WRONG_PHASE');
+
+  assert.ok(h.run(() => m.publicView().roundReady?.round === 2));
+  assert.equal(m.phase, 'PREP');
+  assert.equal(m.round, 2);
+  assert.deepEqual(m.publicView().botOps.history, [{ round: 1, events }]);
+  assert.equal(ready('host', 2).ok, true);
+  m.removeSpectator('friend');
+  assert.deepEqual(m.publicView().roundReady, { round: 2, ready: [], total: 1 });
+  assert.equal(ready('host', 2).ok, true);
+  assert.ok(h.run(() => m.phase === 'COMBAT'));
+  assert.equal(m.publicView().roundReady, undefined);
+  assert.ok(h.run(() => m.publicView().roundReady?.round === 3));
+  assert.deepEqual(m.publicView().botOps.history.map(r => r.round), [1, 2]);
+  assert.deepEqual(m.publicView().botOps.history[0].events, events);
+  m.finish({ victory: false });
+  assert.deepEqual(m.lastResultMsg.botOpsExport.rounds.map(r => r.round), [1, 2, 3]);
+  assert.deepEqual(m.lastResultMsg.botOpsExport.rounds[0].events, events);
+  assert.deepEqual(h.logs.error, []);
+});
+
+test('changing observer playback interval preserves AI actions and RNG state', (t) => {
+  cleanEnv(t);
+  const trace = (botOpInterval) => {
+    const h = bots({ data: getVersionData(REGULATION), difficulty: 'ABYSS', bots: 4, modeId: 'mode_multi_abyss',
+      spectators: ['host'], manualRounds: true, botForecastEnabled: false, botOpInterval });
+    const { m } = h;
+    t.after(() => m.dispose());
+    m.clientCombat = false;
+    h.start();
+    assert.ok(h.run(() => m.publicView().roundReady?.round === 1));
+    const log = m.publicView().botOps;
+    assert.equal(log.interval, botOpInterval);
+    return { events: log.events, players: m.order.map(ps => ps.privateView()), meta: m.rngMeta.state(), bots: m.rngBots.state() };
+  };
+  assert.deepEqual(trace(0), trace(500));
+});
+
+
+test('client AI sends observations only to its operator and cannot replay or cross seats', (t) => {
+  cleanEnv(t);
+  const plugin = { id: 'fixture', name: 'Fixture', version: '1.0.0', build: 'a'.repeat(64) };
+  const h = bots({ data: getVersionData(REGULATION), difficulty: 'ABYSS', bots: 4, modeId: 'mode_multi_abyss',
+    spectators: ['host', 'friend'], manualRounds: true, botForecastEnabled: false,
+    clientAi: [{ seat: 0, playerId: 'host', plugin }] });
+  const { m } = h;
+  t.after(() => m.dispose());
+  const decisions = () => h.sent.filter(([, frame]) => frame.t === 'm.aiDecision');
+  h.start();
+  assert.ok(h.run(() => decisions().length > 0));
+  const [recipient, first] = decisions()[0];
+  if (first.observation.context.kind === 'briefing') {
+    assert.equal(m.handle('host', { t: 'g.aiAction', seat: 0, id: first.observation.id,
+      action: { t: 'g.bondGroup', idx: 0, setupRevision: first.observation.public.setupRevision } }).ok, true);
+    assert.ok(h.run(() => decisions().some(([, frame]) => frame.observation.context.kind === 'band')));
+  }
+  const begin = decisions().find(([, frame]) => frame.observation.context.kind === 'band')[1];
+  assert.equal(recipient, 'host');
+  assert.equal(begin.seat, 0);
+  assert.equal(begin.observation.own.seat, 0);
+  assert.ok(!Object.hasOwn(begin.observation.public, 'botOps'));
+  assert.ok(!Object.hasOwn(begin.observation.public, 'hiddenBossId'));
+  assert.ok(!Object.hasOwn(begin.observation, 'seed'));
+  const send = (who, frame, action) => m.handle(who, { t: 'g.aiAction', seat: frame.seat, id: frame.observation.id, action });
+  assert.equal(send('friend', begin, null).error, 'BAD_TARGET');
+  assert.equal(send('host', begin, { t: 'g.spectatorReady', round: 1, on: true }).ok, true);
+  const retry = decisions().at(-1)[1];
+  assert.equal(retry.observation.feedback.error, 'BAD_MSG');
+  assert.equal(send('host', begin, null).error, 'BAD_TARGET');
+  assert.equal(send('host', retry, { t: 'g.band', bandId: retry.observation.context.bands[0] }).ok, true);
+  assert.ok(m.botOps.some(event => event.seat === 0 && event.kind === 'band' && event.clientStrategy === plugin.id));
+  assert.ok(h.run(() => decisions().some(([, frame]) => ['recruit', 'prep'].includes(frame.observation.context.kind))));
+  const next = decisions().at(-1)[1];
+  if (next.observation.context.kind === 'recruit') {
+    assert.equal(send('host', next, { t: 'g.diyBring', slots: [] }).ok, true);
+    assert.ok(h.run(() => decisions().some(([, frame]) => frame.observation.context.kind === 'prep')));
+  }
+  const prep = decisions().at(-1)[1];
+  assert.equal(prep.observation.context.kind, 'prep');
+  m.onDisconnect('host');
+  assert.equal(send('host', prep, { t: 'g.ready', ready: true }).error, 'BAD_TARGET');
+  assert.ok(m.botOps.some(event => event.seat === 0 && event.kind === 'clientFallback' && event.reason === 'disconnect'));
+});
+
+test('a player can run a bot teammate and still ready their own seat normally', (t) => {
+  const plugin = { id: 'fixture', name: 'Fixture', version: '1.0.0', build: 'a'.repeat(64) };
+  const h = bots({ humans: 1, bots: 1, spectators: ['viewer'],
+    clientAi: [{ seat: 1, playerId: 'p_0', plugin }] });
+  const { m } = h;
+  t.after(() => m.dispose());
+  h.onSend.push((id, frame) => {
+    if (frame.t === 'm.aiDecision' && frame.observation.context.kind !== 'prep') {
+      m.later(0, () => m.handle(id, { t: 'g.aiAction', seat: frame.seat, id: frame.observation.id, action: null }));
+    }
+  });
+  h.start();
+  assert.ok(h.drive(() => h.lastTo('p_0', 'm.aiDecision')?.observation.context.kind === 'prep', { ready: false }));
+  const frame = h.lastTo('p_0', 'm.aiDecision');
+  assert.equal(frame.observation.own.playerId, 'ai_0');
+  assert.equal(m.publicView().players[1].clientBot.name, plugin.name);
+  assert.equal(h.lastTo('viewer', 'm.aiDecision'), null);
+  const ready = { t: 'g.ready', ready: true };
+  const command = { t: 'g.aiAction', seat: 1, id: frame.observation.id, action: ready };
+  assert.equal(m.handle('viewer', command).error, 'BAD_TARGET');
+  assert.equal(m.handle('p_0', { ...command, seat: 0 }).error, 'BAD_TARGET');
+  assert.equal(m.handle('p_0', command).ok, true);
+  assert.equal(h.ps('ai_0').ready, true);
+  assert.equal(h.ps('p_0').ready, false);
+  assert.equal(m.handle('p_0', ready).ok, true);
+  assert.ok(h.run(() => m.phase === 'COMBAT'));
+  assert.equal(m.publicView().roundReady, undefined);
+  assert.ok(m.publicView().botOps.events.some(event => event.seat === 1));
+  m.finish({ victory: false, reason: 'test' });
+  const playerExport = h.lastTo('p_0', 'm.result').botOpsExport;
+  assert.equal(playerExport.seats[1].clientStrategy.name, plugin.name);
+  assert.deepEqual(h.lastTo('viewer', 'm.result').botOpsExport, playerExport);
+});
+
+test('solo settlement can export its AI operation log even if no AI acted', (t) => {
+  const h = makeMatch({ mode: 'solo', humans: 1, fake: true });
+  t.after(() => h.m.dispose());
+  assert.deepEqual(h.m.publicView().botOps.events, []);
+  h.m.finish({ victory: false, reason: 'test' });
+  assert.deepEqual(h.lastTo('p_0', 'm.result').botOpsExport.rounds, [{ round: 1, events: [] }]);
 });

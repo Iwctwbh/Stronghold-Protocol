@@ -19,12 +19,22 @@ export class MatchWatch {
   addSpectator(playerId) {
     if (this.disposed) return;
     const s = this._spectator(playerId);
-    if (s) this.guard(() => this._resync(s));
+    if (s) {
+      this.clientAi?.reconnect(playerId);
+      this.guard(() => this._resync(s));
+    }
   }
 
   /** The spectator left (room.leave / g.leave, removed by the host, reconnect window expired). */
   removeSpectator(playerId) {
-    if (this.spectators.delete(playerId)) this.watchers.delete(playerId);
+    if (!this.spectators.delete(playerId)) return;
+    this.clientAi?.disconnect(playerId);
+    this.watchers.delete(playerId);
+    if (this.spectatorReady) {
+      this.spectatorReady.clear();
+      this.markPublic();
+      this.flush();
+    }
   }
 
   /** The stand-in of a spectator seat, created once (null for a player's id or a bad id). */
@@ -34,6 +44,11 @@ export class MatchWatch {
     if (!s) {
       s = Object.freeze({ playerId, isBot: false, left: false, alive: false, connected: true, spectator: true });
       this.spectators.set(playerId, s);
+      if (this.spectatorReady) {
+        this.spectatorReady.clear();
+        this.markPublic();
+        this.flush();
+      }
     }
     return s;
   }

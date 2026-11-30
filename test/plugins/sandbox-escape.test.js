@@ -79,3 +79,14 @@ test('non-returning script is killed by 2 s watchdog; allocation bomb dies alone
   const [code, memorySignal] = await died; clearTimeout(guard);
   assert.ok(code !== 0 || memorySignal); assert.notEqual(memorySignal, 'SIGKILL', 'heap limit acts before timeout');
 });
+
+test('client AI can step a local generator and use bounded arrays without game capabilities', () => {
+  const source = `import assert from 'node:assert/strict';
+    import {parse} from 'acorn';
+    import {initializeSandbox,loadSandboxAiBot} from './shared/plugins/sandbox.js';
+    await initializeSandbox({loadSES:()=>import('ses')});
+    const decide=loadSandboxAiBot({'bot.js':"export default function decide() { function* steps() { yield Math.exp(0); } const data = new Int32Array([2]); return { value: steps().next().value + data[0], clock: typeof Date, net: typeof fetch, sync: typeof SharedArrayBuffer }; }"},parse);
+    assert.equal(JSON.stringify(decide()),'{"value":3,"clock":"undefined","net":"undefined","sync":"undefined"}');`;
+  const out = spawnSync(process.execPath, ['--input-type=module', '-e', source], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(out.status, 0, out.stderr);
+});

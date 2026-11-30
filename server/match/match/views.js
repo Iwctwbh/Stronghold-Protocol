@@ -4,6 +4,7 @@
 // coming enemies; in a boss round's prep on the player's half of the boss field).
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
+import { DEFAULT_BOT_OP_INTERVAL } from '../../../shared/roomBots.js';
 import { itemProgress, equippedItemProgress } from '../itemProgress.js';
 import { PHASE, GEO } from '../../../shared/constants.js';
 import { TEST_PUBLIC_LOG } from '../../../shared/testMode.js';
@@ -80,6 +81,10 @@ export class MatchViews {
       t: 'm.public',
       phase: this.phase,
       round: this.round,
+      ...(this.botOps ? { botOps: { round: Math.max(1, this.round),
+        interval: this.opts.botOpInterval ?? DEFAULT_BOT_OP_INTERVAL, events: this.botOps.slice(), history: this.botOpsHistory.slice() } } : {}),
+      ...(this.spectatorReady ? { roundReady: { round: this.round,
+        ready: [...this.spectatorReady], total: this.spectators.size } } : {}),
       lastRound: this.gd.lastRound,
       deadline: this.deadline,
       serverNow: this.sched.now(),
@@ -118,6 +123,10 @@ export class MatchViews {
         seat: ps.seat,
         name: ps.name,
         isBot: ps.isBot,
+        ...(ps.botControlled && { botStrategy: this.botFor(ps).id }),
+        ...(ps.isBot && this.clientAi?.assignments.has(ps.seat) && {
+          clientBot: this.clientAi.assignments.get(ps.seat).plugin,
+        }),
         ...(Number.isInteger(ps.aiTakeoverRound) ? { aiTakeoverRound: ps.aiTakeoverRound } : {}),
         connected: ps.isBot || (ps.connected && !ps.left),
         alive: ps.alive,

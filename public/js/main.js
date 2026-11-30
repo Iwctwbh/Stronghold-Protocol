@@ -65,6 +65,7 @@ import { LoadoutHost } from './screens/loadout.js';
 import { StatsHost, useStatsOpen } from './screens/stats.js';
 import { CoveredVersionVote } from './ui/versionVote.js';
 import { installRehearsal } from './battle/rehearsal.js';
+import { installClientAi } from './clientAi.js';
 import { recordResult, installStatsRecorder } from './ui/stats.js';
 import { installLoadoutSync, installOwnershipSync, installDiySync, installSkinsSync, installCardSync, installSettingsViews, loadoutStore } from './ui/loadoutSync.js';
 import { startBuildGuard } from './ui/buildGuard.js';
@@ -242,6 +243,7 @@ const CLOSE_REASON = {
 };
 
 function wireNet() {
+  installClientAi(net);
   net.on('status', (snap) => {
     const cur = store.get().connection;
     store.set({

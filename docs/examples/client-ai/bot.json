@@ -1,0 +1,8 @@
+{
+  "id": "client-ai-smoke",
+  "name": "客户端 AI 示例",
+  "version": "1.0.0",
+  "gameVersions": [
+    "act3autochess@V3_1"
+  ]
+}

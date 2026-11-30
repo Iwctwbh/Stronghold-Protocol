@@ -153,6 +153,7 @@ export class MatchSettle {
     this.offersDispose();
     this.ended = true;
     this.externalAI?.close();
+    this.clientAi?.close();
     if (this.runner) { try { this.runner.stop(); } catch { /* ignore */ } this.runner = null; }
     this._stopClientCombat();
     this.cancel(this._phaseTimer);
@@ -175,13 +176,24 @@ export class MatchSettle {
       result.testActions = this.testActions;
       if (this.testReplayable === false) result.testReplayable = false;
     }
+    if (this.botOps) {
+      result.botOpsExport = {
+        schema: 'stronghold-ai-operations-v1',
+        roomCode: this.opts.roomCode,
+        version: this.version ?? this.gd.config.version?.id,
+        seats: this.order.map(ps => ({ seat: ps.seat, name: ps.name, bandId: ps.bandId, strategy: this.botFor(ps).id,
+          ...(this.clientAi?.assignments.get(ps.seat)?.plugin && { clientStrategy: this.clientAi.assignments.get(ps.seat).plugin }) })),
+        rounds: [...this.botOpsHistory, { round: Math.max(1, this.round), events: this.botOps.slice() }],
+      };
+    }
     this.lastResultMsg = result;
     this.markPublic();
     try { this.flush(true); } catch (e) { this.reportError('flush', e); }
     // every human still here gets the settlement — the spectator seats the same public rows (none of them their own)
     for (const ps of this._viewers()) this.sendTo(ps.playerId, { ...result, playerId: ps.playerId });
-    const { t, ...summary } = result;
+    const { t, botOpsExport, ...summary } = result;
     void t;
+    void botOpsExport;
     summary.errors = this.errorCount;
     try { this.onEndFn(summary); } catch (e) { this.reportError('onEnd', e); }
   }

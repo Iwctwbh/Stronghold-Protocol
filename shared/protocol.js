@@ -10,8 +10,10 @@ import { isPluginId } from './plugins/manifest.js';
 import { isTestCommand } from './testMode.js';
 import { PLUGIN_OFFER_SLOTS } from './plugins/limits.js';
 import { LEADER_OPS_MAX } from './leaderOps.js';
+import { BOT_OP_INTERVALS } from './roomBots.js';
 
 // ---- tiny validators -------------------------------------------------------
+
 const isInt = (v, lo = -Infinity, hi = Infinity) => Number.isInteger(v) && v >= lo && v <= hi;
 const isStr = (v, max = 64) => typeof v === 'string' && v.length <= max;
 const isBool = (v) => typeof v === 'boolean';
@@ -541,6 +543,14 @@ export const C2S = {
   'room.aiRequest': { botId: isId },
   'room.aiVote': { voteId: (v) => typeof v === 'string' && v.length <= 16, approve: isBool },
   'room.addBot': {},
+  'room.aiRegister': { id: isId, name: v => isStr(v, 64) && !!v.trim(), version: v => typeof v === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v),
+    gameVersion: isVersionId, build: v => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) },
+  'room.aiAssign': { seat: v => isInt(v, 0, 3), playerId: nullable(isId),
+    build: v => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v), $optional: ['build'] },
+  'room.aiAccept': { seat: v => isInt(v, 0, 3), build: v => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) },
+  'room.setBotStrategy': { seat: (v) => Number.isInteger(v) && v >= 0 && v < MAX_SEATS, strategy: isId },
+  'room.setBotForecast': { on: isBool },
+  'room.setBotOpInterval': { ms: (v) => BOT_OP_INTERVALS.includes(v) },
   'room.removeBot': { seat: (v) => isInt(v, 0, MAX_SEATS - 1) },
   // the host removes another human before the match (server/lobby.js kick; community report #17); playerId = the one the
   // host confirmed — a seat that changed hands meanwhile is refused
@@ -637,6 +647,8 @@ export const C2S = {
   // solo pause (official PauseUp / ResumeUp, DESIGN §14): freezes the running battle (field clock, deadlines, the
   // browser's local runner) — solo matches only (co-op ⇒ WRONG_PHASE), only while a battle runs; m.public.paused
   'g.pause': { on: isBool },
+  'g.aiAction': { seat: v => isInt(v, 0, 3), id: isId, action: v => v === null || isPlain(v) },
+  'g.spectatorReady': { round: (v) => isInt(v, 1, 100), on: isBool },
   // the stats the own board's units start their next battle with (user playtest #4 item 7; prep phases): answered by
   // the push m.unitStats { seq, round, units: [unitStatsEntry] }; `seq` is echoed so the client keeps the newest answer
   'g.unitStats': { seq: (v) => isInt(v, 0, 2 ** 31), $optional: ['seq'] },
@@ -691,7 +703,7 @@ export const S2C = [
   'welcome', 'ok', 'error', 'pong',
   'p2p.config', 'p2p.signal', 'p2p.frame',
   'room.state', 'room.closed',
-  'm.public', 'm.private', 'm.field', 'm.toast', 'm.ticker', 'm.emote', 'm.result',
+  'm.aiDecision', 'm.aiDecisionEnd', 'm.public', 'm.private', 'm.field', 'm.toast', 'm.ticker', 'm.emote', 'm.result',
   // m.layer { playerId, bondId, add } — own live prep layer gain; ephemeral, never replayed on resync.
   'm.layer',
   // m.unitStats { seq, round, units: [unitStatsEntry] } — the answer to g.unitStats (the requester only)

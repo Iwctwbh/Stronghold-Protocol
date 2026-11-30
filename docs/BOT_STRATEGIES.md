@@ -288,3 +288,7 @@ configuration, seeds, version and commands to reproduce them, are in the
 
 Legacy and adaptive prep retain §35.63 `spendDown` between advisor spending and freezing, without another yield.
 [ASSUMED] Ioleta procurement owns its refresh budget and omits that legacy sweep. Framework by @HankDUMPLINGZhong; strategies by @Lidong1793.
+
+## 四 AI 观战与客户端策略
+
+四 AI 观战可选内置策略。玩家导入与客户端代跑的权限和消息设计见 [客户端 AI 框架](CLIENT-AI.md)。

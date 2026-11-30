@@ -3,9 +3,9 @@
 // (onPrepEnd, PlayerState.endPrep, then COMBAT or the Final Assault / Hidden Core).
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
-import { PHASE } from '../../../shared/constants.js';
+import { ERR, PHASE } from '../../../shared/constants.js';
 import { testSlice } from '../testTrace.js';
-import { DELAYS } from './common.js';
+import { DELAYS, fail, OK } from './common.js';
 import { beginCommandPrep } from '../bandCommands.js';
 
 /**
@@ -27,6 +27,15 @@ export const BOT_PREP_RESERVE_MS = Object.freeze({
 });
 
 export class MatchPrep {
+  /** Observe a completed live action without drawing random values or changing bot execution. */
+  logBotOperation(ps, kind, details = {}) {
+    if (!ps.botControlled) return;
+    const client = this.clientAiApplying;
+    this.botOps.push({ n: ++this.botOpSeq, seat: ps.seat, kind, ...details,
+      ...(client?.playerId === ps.playerId && { clientStrategy: client.strategy, build: client.build }) });
+    this.markPublic();
+  }
+
   enterPrep() {
     this.phase = PHASE.PREP;
     this.sp = null;
@@ -155,7 +164,7 @@ export class MatchPrep {
     };
     this.later(this.scaled(DELAYS.BOT_ACTION + i * DELAYS.BOT_STAGGER), () => {
       if (!valid()) return;
-      if (this.botFor(ps).decide?.(this, ps, { kind: 'prep', valid, complete: () => ps.ready,
+      if (this.startBotDecision(ps, { kind: 'prep', valid, complete: () => ps.ready,
         fallback: () => this.later(0, begin) })) return;
       begin();
     });
@@ -167,16 +176,35 @@ export class MatchPrep {
     this.maybeEndPrep();
   }
 
+  setSpectatorReady(ps, round, on) {
+    if (!this.opts.manualRounds || !ps.spectator || !this.spectators.has(ps.playerId)) return fail(ERR.SPECTATOR);
+    if (this.phase !== PHASE.PREP || !this.spectatorReady) return fail(ERR.WRONG_PHASE);
+    if (round !== this.round) return fail(ERR.BAD_TARGET);
+    if (on) this.spectatorReady.add(ps.playerId);
+    else this.spectatorReady.delete(ps.playerId);
+    this.markPublic();
+    this.maybeEndPrep();
+    return OK;
+  }
+
   maybeEndPrep() {
     if (this.phase !== PHASE.PREP || this._prepEndQueued) return;
     const allReady = () => { const alive = this.alivePlayers(); return alive.length > 0 && alive.every((p) => p.ready); };
     if (!allReady()) return;
+    if (this.opts.manualRounds && !this.spectatorReady) {
+      this.spectatorReady = new Set();
+      this.setDeadline(0);
+      this.markPublic();
+    }
+    const viewersReady = () => !this.opts.manualRounds || (this.spectators.size > 0
+      && [...this.spectators.keys()].every(id => this.spectatorReady.has(id)));
+    if (!viewersReady()) return;
     const round = this.round;
     this._prepEndQueued = true;
     // the prep deadline stays armed until the phase really ends: a player may un-ready before this runs
     this.later(0, () => {
       this._prepEndQueued = false;
-      if (this.phase === PHASE.PREP && this.round === round && allReady()) this.endPrep();
+      if (this.phase === PHASE.PREP && this.round === round && allReady() && viewersReady()) this.endPrep();
     });
   }
 
@@ -190,11 +218,13 @@ export class MatchPrep {
       ps.ready = true;
       ps.dirty();
     }
-    this.endPrep();
+    if (this.opts.manualRounds) this.maybeEndPrep();
+    else this.endPrep();
   }
 
   endPrep() {
     if (this.phase !== PHASE.PREP) return;
+    this.spectatorReady = null;
     // rehearsals still waiting for a host's answer die with the prep: their bots place the default layout, a late answer
     // is ignored (Match._takeOverRehearsal / MatchRehearsal) and nothing of them runs after the phase ended
     this._cancelRehearsal();

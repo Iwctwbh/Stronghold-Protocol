@@ -176,8 +176,10 @@ export function useCommand(ps, effectId, target, ctx) {
     if (b.key === 'skill_cost_grow_per_use') state.currentCost += paramsOf(b).count;
   }
   plan.apply();
+  ps.m.logBotOperation?.(ps, 'command', { id: view.bandId || ps.bandId, effectId, price: cost });
   ps._afterSpend(cost, 'command');
   ps.recompute();
+  if (plan.refreshesShop) ps.logBotShop('commandRefresh');
   return OK;
 }
 
@@ -208,6 +210,7 @@ export function pickCommandDraft(ps, id, idx) {
   activate(ps, skill);
   ps.command.swapped = true;
   ps.commandDrafts.shift();
+  ps.m.logBotOperation?.(ps, 'commandPick', { id: ps.bandId, effectId: skill.effectId });
   syncCommand(ps);
   ps.dirty();
   return OK;
