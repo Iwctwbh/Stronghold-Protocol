@@ -542,6 +542,10 @@ Replay uses the recorded IDs (older records: `legacy`, no overrides),
 never the replay host's environment, and preserves `testSlice` counts for prep generators and rehearsal jobs.
 Band draft order is unchanged; selecting an AI implementation grants no seat priority.
 
+Operator-installed AI bot folders (`ai-bots/` or `SP_AI_BOT_DIR`) are snapshotted at server startup and
+pinned to individual seats. The `sp-aibot/1` adapter runs decisions in a permission-limited child with
+SES. It supplies only whitelisted public and own-seat views, then uses normal human intent validation. See the [author protocol](AI-BOT-AUTHORING.md).
+
 Band/common-card/private-bounty picks and both sliced prep stages use the seat's selected object. Prep retains its existing
 iterator, rehearsal/delegation and deadline protocol. A custom hook failing before it creates an iterator still
 enters cleanup. `tools/matchrun.mjs --bot ID` and `tools/botbench.mjs --bot ID` select registered implementations

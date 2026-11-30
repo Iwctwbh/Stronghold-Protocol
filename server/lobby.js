@@ -383,7 +383,8 @@ export class Room {
    * @param {string} code @param {'solo'|'coop'} mode @param {string} difficulty @param {number} now
    * @param {string} [version] the official version the room plays (header "Official versions")
    */
-  constructor(code, mode, difficulty, now, version = DEFAULT_VERSION) {
+  constructor(code, mode, difficulty, now, version = DEFAULT_VERSION, aiBots = new Map()) {
+    this.aiBots = aiBots;
     this.code = code;
     this.mode = mode;
     this.difficulty = difficulty;
@@ -495,11 +496,21 @@ export class Room {
 
   humanMembers() { return this.aiSpectator ? this.spectators : this.activeHumans(); }
 
+  aiBotPlugins() {
+    return this.test ? [] : [...this.aiBots.values()].filter(plugin => plugin.gameVersions.includes(this.version));
+  }
+
+  botStrategies(plugins = this.aiBotPlugins()) {
+    return [...roomBotStrategies(this.version), ...plugins.map(plugin => plugin.identity.id)];
+  }
+
   /**
    * `room.state` frame (DESIGN §8.1) plus `inMatch`.
    * @param {number} [now] the lobby's clock (an open version vote's remainingMs)
    */
   toState(now = Date.now()) {
+    const aiBots = this.aiBotPlugins();
+    const strategies = this.botStrategies(aiBots);
     return {
       t: 'room.state',
       ...(this.aiTakeoverEnabled && !this.aiSpectator ? { aiTakeoverEnabled: true, aiTakeoverVotes: this.aiTakeoverVotes || [] } : {}),
@@ -512,11 +523,12 @@ export class Room {
       ...(this.mode === 'coop' ? { botOpInterval: this.botOpInterval } : {}),
       ...(this.botForecast !== undefined ? { botForecast: this.botForecast } : {}),
       inMatch: !!this.match,
+      ...(aiBots.length ? { aiBotStrategies: aiBots.map(plugin => plugin.identity) } : {}),
       seats: this.seats.map((s) => (s
         ? { seat: s.seat, playerId: s.playerId, name: s.name, isBot: s.isBot, ready: s.ready, connected: s.connected && !s.left,
           // a room with gameplay plugins (header "Gameplay plugins"): has this player's page loaded and checked its content?
           ...(this.needsContent && !s.isBot ? { content: s.content || 'loading' } : {}),
-          ...(s.isBot && s.botStrategy && roomBotStrategies(this.version).includes(s.botStrategy) ? { botStrategy: s.botStrategy } : {}),
+          ...(s.isBot && s.botStrategy && strategies.includes(s.botStrategy) ? { botStrategy: s.botStrategy } : {}),
           // 名片干员 (room.card): only a human seat with a card carries the key
           ...(!s.isBot && s.card ? { card: s.card } : {}),
           // 干员皮肤 (room.skins, PUBLIC like Match.publicView().players[].skins): the seat card's outfit (header);
@@ -567,10 +579,10 @@ export class Lobby {
    *   plugins", "Gameplay plugins"); hosts: the match hosts a room with gameplay plugins runs its match in
    *   (server/match/host/index.js; none: such a match runs here, unit tests); versions: the official versions this server
    *   offers (server/versions.js; none: 第二期下半 alone — header "Official versions"); versionHosts: the match hosts of
-   *   the other versions (server/match/host/index.js, kind 'version')
+   *   the other versions (server/match/host/index.js, kind 'version'); aiBots: operator-installed strategy manifests
    */
   constructor({ registry, log = noopLog, MatchClass = DefaultMatch, getData = defaultGetData, now = Date.now, seedFn, content = null, plugins = null, hosts = null,
-    versions = null, versionHosts = null, simPool = null, options = {} }) {
+    versions = null, versionHosts = null, simPool = null, aiBots = new Map(), options = {} }) {
     this.registry = registry;
     /** the vanilla content set every room plays (header "Content identity"), or null */
     this.vanilla = content && isContentHash(content.cs) ? Object.freeze({ cs: content.cs, vanilla: true, plugins: Object.freeze([]) }) : null;
@@ -581,6 +593,7 @@ export class Lobby {
     /** the official versions this server offers and their match hosts (header "Official versions"), or null */
     this.versions = versions;
     this.versionHosts = versionHosts;
+    this.aiBots = aiBots;
     /**
      * The server's own simulation pool for bot rehearsals (server/workers/roomPool.js), or null when the operator
      * started none — then every rehearsal stays on this thread, exactly as before.
@@ -1024,7 +1037,7 @@ export class Lobby {
       } else initial = r.content;
     }
     if (cur) this.removeMember(cur, session.playerId);
-    const room = new Room(code, mode, difficulty, this.now(), version);
+    const room = new Room(code, mode, difficulty, this.now(), version, this.aiBots);
     // a laddered version (规程's solo): the asked official mode, else the first of the difficulty (标准 → 规程等级1); the
     // room's difficulty follows the mode (极速模拟's FAST counts as 标准)
     if (this.laddered(version, mode)) {
@@ -1719,7 +1732,7 @@ export class Lobby {
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (room.match) return fail(ERR.ROOM_STARTED);
     const target = room.seats[seat];
-    if (!target?.isBot || (strategy !== 'default' && !roomBotStrategies(room.version).includes(strategy))) return fail(ERR.BAD_TARGET);
+    if (!target?.isBot || (strategy !== 'default' && !room.botStrategies().includes(strategy))) return fail(ERR.BAD_TARGET);
     if (strategy === 'default') delete target.botStrategy;
     else target.botStrategy = strategy;
     this.broadcastState(room);
@@ -2135,8 +2148,20 @@ export class Lobby {
     const spectatorMatch = room.aiSpectator;
     const availableStrategies = roomBotStrategies(room.version);
     const spectatorDefault = spectatorBotStrategy(room.version);
-    const botStrategySeats = Object.fromEntries(room.seats.filter(seat => seat?.isBot && (seat.botStrategy || spectatorMatch))
-      .map(seat => [seat.seat, availableStrategies.includes(seat.botStrategy) ? seat.botStrategy : spectatorMatch ? spectatorDefault : 'legacy']));
+    const installed = new Map(room.aiBotPlugins().map(plugin => [plugin.identity.id, plugin]));
+    const botStrategySeats = {};
+    const aiBotPlugins = {};
+    for (const seat of room.seats) {
+      if (!seat?.isBot || (!seat.botStrategy && !spectatorMatch)) continue;
+      const plugin = installed.get(seat.botStrategy);
+      if (plugin) {
+        aiBotPlugins[seat.seat] = plugin;
+        botStrategySeats[seat.seat] = spectatorDefault;
+      } else {
+        botStrategySeats[seat.seat] = availableStrategies.includes(seat.botStrategy)
+          ? seat.botStrategy : spectatorMatch ? spectatorDefault : 'legacy';
+      }
+    }
     // the room's data: its content set's in a room with gameplay plugins (header "Gameplay plugins")
     const data = this.dataFor(room);
     const seats = room.seats.filter(Boolean).map((s) => {
@@ -2172,6 +2197,7 @@ export class Lobby {
         aiPicksLast: room.mode !== 'solo' && room.aiPicksLast === true,
         seats,
         ...(Object.keys(botStrategySeats).length ? { botStrategySeats } : {}),
+        ...(Object.keys(aiBotPlugins).length ? { aiBotPlugins } : {}),
         ...(room.botForecast !== undefined ? { botForecastEnabled: room.botForecast } : {}),
         // the spectator seats (header): watched like eliminated players, never players
         spectators: room.spectators.map((s) => s.playerId),

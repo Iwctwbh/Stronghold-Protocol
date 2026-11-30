@@ -328,6 +328,7 @@ export class MatchPlatform {
     if (this.disposed) return;
     this.disposed = true;
     this.externalAI?.close();
+    this.aiBots?.close();
     if (this.runner) { try { this.runner.stop(); } catch { /* ignore */ } }
     this._stopClientCombat();
     this._cancelRehearsal();

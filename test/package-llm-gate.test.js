@@ -39,7 +39,9 @@ test('the release file list omits the LLM integration and still ships the built-
   assert.ok(shipped.has(LLM_RELEASE_MARKER));
   assert.equal(isPlayerFile(LLM_RELEASE_MARKER), false);
   for (const rel of ['server/match/bot.js', 'server/match/aiPlan.js', 'server/match/aiEconomy.js',
-    'server/match/botStrategyContract.js', 'server/match/botStrategies.js', 'server/match/llmGate.js', 'server/match/llmRelease.js']) {
+    'server/match/botStrategyContract.js', 'server/match/botStrategies.js', 'server/match/llmGate.js', 'server/match/llmRelease.js',
+    'server/match/aiBotCatalog.js', 'server/match/aiBots.js', 'server/match/aiBotChild.js',
+    'docs/AI-BOT-AUTHORING.md', 'ai-bots/README.md', 'docs/examples/ai-bot/first-deploy/1.0.0/bot.js']) {
     assert.ok(shipped.has(rel), rel);
     assert.equal(isPlayerFile(rel), true, rel);
   }

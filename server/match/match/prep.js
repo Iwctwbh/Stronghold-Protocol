@@ -162,7 +162,7 @@ export class MatchPrep {
     };
     this.later(this.scaled(DELAYS.BOT_ACTION + i * DELAYS.BOT_STAGGER), () => {
       if (!valid()) return;
-      if (this.botFor(ps).decide?.(this, ps, { kind: 'prep', valid, complete: () => ps.ready,
+      if (this.startBotDecision(ps, { kind: 'prep', valid, complete: () => ps.ready,
         fallback: () => this.later(0, begin) })) return;
       begin();
     });

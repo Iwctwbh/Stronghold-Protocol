@@ -48,6 +48,10 @@ plugins/*
 !plugins/AGENTS.md
 !plugins/_template/
 
+# Locally installed AI strategies
+ai-bots/*
+!ai-bots/README.md
+
 # --- tests & logs ----------------------------------------------------------------------------------
 test/e2e/out/
 logs/

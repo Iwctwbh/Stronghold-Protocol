@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadAiBotCatalog } from '../server/match/aiBotCatalog.js';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/index.js';
 import { Match } from '../server/match/Match.js';
@@ -113,4 +117,89 @@ test('an external seat requires operator transport configuration before listenin
   delete process.env.SP_EXTERNAL_AI_TRANSPORT;
   await assert.rejects(startServer({ port: 0, host: '127.0.0.1', quiet: true, dataDir: 'missing-external-test-data' }),
     /Invalid SP_BOT_STRATEGY_SEATS: External AI: configure SP_EXTERNAL_AI_TRANSPORT/);
+});
+
+
+
+test('AI bot folders snapshot files and skip an invalid version without disabling the catalog', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'stronghold-aibots-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const version = join(folder, 'demo', '1.0.0');
+  await mkdir(join(version, 'lib'), { recursive: true });
+  await mkdir(join(folder, 'demo', '2.0.0'), { recursive: true });
+  await writeFile(join(version, 'bot.js'), "import { action } from './lib/action.js'; export default () => action;");
+  await writeFile(join(version, 'lib', 'action.js'), 'export const action = null;');
+  const warnings = [];
+  const catalog = await loadAiBotCatalog(folder, { warn: x => warnings.push(x) });
+  assert.deepEqual([...catalog.keys()], ['plugin.demo.1.0.0']);
+  const original = catalog.get('plugin.demo.1.0.0');
+  assert.equal(original.sources['lib/action.js'], 'export const action = null;');
+  assert.match(warnings[0], /demo\/2.0.0.*missing bot.js/);
+  await writeFile(join(version, 'lib', 'action.js'), 'export const action = {};');
+  const updated = await loadAiBotCatalog(folder, { warn() {} });
+  assert.notEqual(original.identity.build, updated.get(original.identity.id).identity.build);
+});
+
+test('a version-host room runs copied strategy folders and blocks unsafe or unbounded bots', { timeout: 35000 }, async (t) => {
+  const gameVersion = 'act3autochess@V3_1';
+  const folder = await mkdtemp(join(tmpdir(), 'stronghold-aibots-'));
+  let srv, client;
+  t.after(async () => {
+    await client?.terminate();
+    await srv?.close();
+    await rm(folder, { recursive: true, force: true });
+  });
+  const first = join(folder, 'demo', '1.0.0');
+  await mkdir(join(first, 'lib'), { recursive: true });
+  await writeFile(join(first, 'lib', 'select.js'), 'export const affordable = own => own.shop.slots.findIndex(s => s?.kind === "chess" && !s.sold && s.price <= own.funds);');
+  await writeFile(join(first, 'bot.js'), [
+    "import { affordable } from './lib/select.js';",
+    'export default function decide({public: state, context, own, feedback}) {',
+    '  if ([process, fetch, require, Date, Math.random, sp].some(x => x !== undefined)) throw Error("host globals");',
+    '  if (own.seat !== 0 || context.forecastEnabled || state.botOps || state.seed || own.seed || state.hiddenBossId',
+    '    || state.players.some(p => p.shop || p.hand)) throw Error("hidden observation");',
+    '  if (context.kind === "band") return {t:"g.band",bandId:context.bands[0]};',
+    '  if (context.kind !== "prep") return null;',
+    '  if (!feedback) return {t:"room.start"};',
+    '  if (feedback.error === "BAD_MSG" && affordable(own) >= 0) return {t:"g.buy",slot:affordable(own)};',
+    '  return {t:"g.ready",ready:true};',
+    '}',
+  ].join('\n'));
+  for (const [version, source] of [
+    ['2.0.0', "import fs from 'node:fs'; export default () => fs;"],
+    ['3.0.0', 'export default ({context}) => { if (context.kind === "prep") while (true) {} return null; };'],
+  ]) {
+    const dir = join(folder, 'demo', version);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'bot.js'), source);
+  }
+  srv = await startServer({ port: 0, host: '127.0.0.1', quiet: true, studio: false, assetIndex: false, aiBotDir: folder,
+    versions: { enabled: ['act2autochess', gameVersion] },
+    matchHost: { transport: 'process', matchOptions: { timerScale: 0.05, botRehearsal: 0 } }, seedFn: () => 69 });
+  await writeFile(join(first, 'bot.js'), 'throw Error("changed on disk after startup");');
+  client = await TestClient.connect('ws://127.0.0.1:' + srv.port + '/ws');
+  await client.hello('Host');
+  const send = async msg => {
+    const result = await client.request(msg);
+    assert.equal(result.t, 'ok', JSON.stringify(result));
+  };
+  await send({ t: 'room.create', mode: 'coop', version: 'act2autochess' });
+  await client.waitFor('room.state', state => !state.version && !state.aiBotStrategies);
+  await send({ t: 'room.leave' });
+  await send({ t: 'room.create', mode: 'coop', version: gameVersion });
+  const room = await client.waitFor('room.state', state => state.version === gameVersion && state.aiBotStrategies?.length === 3);
+  assert.deepEqual(room.aiBotStrategies.map(p => p.version), ['1.0.0', '2.0.0', '3.0.0']);
+  assert.ok(room.aiBotStrategies.every(p => !Object.hasOwn(p, 'sources')));
+  await send({ t: 'room.spectate', code: room.code });
+  await send({ t: 'room.contentReady', cs: room.content.cs });
+  for (let i = 0; i < 4; i++) await send({ t: 'room.addBot' });
+  for (let i = 0; i < 3; i++) await send({ t: 'room.setBotStrategy', seat: i, strategy: 'plugin.demo.' + (i + 1) + '.0.0' });
+  await send({ t: 'room.setBotForecast', on: false });
+  await send({ t: 'room.start' });
+  const state = await client.waitFor('m.public', state => state.phase === 'PREP'
+    && state.round === 1 && state.players.every(p => p.ready), 26000);
+  assert.deepEqual(state.players.slice(0, 3).map(player => player.aiBotStrategy.version), ['1.0.0', '2.0.0', '3.0.0']);
+  assert.ok(state.botOps.events.some(row => row.seat === 0 && row.kind === 'buy'));
+  assert.ok(state.botOps.events.some(row => row.seat === 1 && row.kind === 'pluginFallback' && row.reason === 'script'));
+  assert.ok(state.botOps.events.some(row => row.seat === 2 && row.kind === 'pluginFallback' && row.reason === 'timeout'));
 });

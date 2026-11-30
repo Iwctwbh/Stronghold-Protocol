@@ -622,3 +622,5 @@ Docker 镜像一起提供（`data/versions/`）。**不设置时五个版本都�
 
 LTS 对应 SimBench R931（65ba177）。只有规程·序列Ⅰ提供这个预设，其余版本的四 AI 房间默认使用原版 AI。
 这个预设只使用本方资料、公开战场、公开敌人预览及盟约信息。兼容配置 SP_BOT_REHEARSAL=host 仍适用于原有可委派的预演。
+
+社区 AI 策略包的安装、升级和回退见 [AI 策略安装与版本管理](AI-BOT-STRATEGIES.md)。

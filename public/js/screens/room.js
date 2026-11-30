@@ -298,7 +298,8 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
   const consent = room.content?.trusted?.consent?.[seat.seat];
   const isMe = seat.playerId === myId;
   const isHostSeat = seat.playerId === room.hostId;
-  const strategies = seat.isBot ? roomBotStrategies(roomVersion(room)) : [];
+  const installed = room.aiBotStrategies || [];
+  const strategies = seat.isBot ? [...roomBotStrategies(roomVersion(room)), ...installed.map(plugin => plugin.id)] : [];
   const offline = seat.connected === false && !seat.isBot;
   // The host never needs to toggle ready: starting the match readies them (server rule).
   const state = offline ? 'offline' : isHostSeat ? 'host' : seat.ready || seat.isBot ? 'ready' : 'waiting';
@@ -341,7 +342,7 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
         value=${strategies.includes(seat.botStrategy) ? seat.botStrategy : room.aiSpectator ? spectatorBotStrategy(roomVersion(room)) : seat.botStrategy ? 'legacy' : 'default'}
         onChange=${(event) => onStrategy(index, event.currentTarget.value)}>
         ${room.aiSpectator ? null : html`<option value="default">${t('服务器默认')}</option>`}
-        ${strategies.map(id => html`<option key=${id} value=${id}>${botStrategyLabel(id)}</option>`)}
+        ${strategies.map(id => html`<option key=${id} value=${id}>${botStrategyLabel(id, installed)}</option>`)}
       </select></label>` : null}
     ${seat.isBot && facts.isHost ? html`<button type="button" class="rseat__kick" disabled=${busy === `rm${index}`} onClick=${() => onRemoveBot(index)}
       title=${t('移除该 AI 队友')} aria-label=${t('移除 AI 队友')}><${Icon} name="robot" /><${Icon} name="close" /></button>` : null}
@@ -356,7 +357,9 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
   </article>`;
 }
 
-function botStrategyLabel(id) {
+function botStrategyLabel(id, installed) {
+  const plugin = installed.find(entry => entry.id === id);
+  if (plugin) return plugin.name + ' v' + plugin.version;
   switch (id) {
     case SIMBENCH_LTS: return 'SimBench LTS v2.6';
     case 'adaptive': return 'Adaptive';

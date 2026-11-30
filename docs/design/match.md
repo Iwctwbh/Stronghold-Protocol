@@ -486,3 +486,7 @@ and effect key; ordinary and elite copies, rebuy and later rounds share it, whil
 traits using the copied-from operator and investor repeats advancing once each. No official state-layout claim is made.
 Other garrison counters are unchanged. No persistence or replay infrastructure is introduced by this fix. Runtime text is handled separately by #926, which reads
 shared counters when present and otherwise keeps the legacy display path; this payout fix builds independently.
+
+### 社区 AI 策略包 [ASSUMED]
+
+同盟房可以为各 AI 席位独立选择服主管理的策略版本。选定版本在开局时固定。策略服务通过公开和本席观察提交正常玩家操作。它的操作由服务器按当前决策窗口验证，失败时由兼容的内置策略完成当前窗口。抽牌、种子、战斗和观战者的开战准备仍用原有规则。部署说明见 [AI 策略安装与版本管理](../AI-BOT-STRATEGIES.md)。

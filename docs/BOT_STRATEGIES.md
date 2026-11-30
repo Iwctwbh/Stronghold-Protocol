@@ -11,7 +11,7 @@ The opt-in `ioleta`, `adaptive` and `ioleta-adaptive` strategies (PR #742) are d
 
 The contract lives in [`botStrategyContract.js`](../server/match/botStrategyContract.js); the built-in registry is
 [`botStrategies.js`](../server/match/botStrategies.js). Implementations import the contract, not the registry, to
-avoid a cycle when the registry imports them. This is not a plugin/DSL API or a client-supplied JavaScript loader.
+avoid a cycle when the registry imports them. These hooks are for trusted code. For independently deployed AI bots, see the [strategy installation guide](AI-BOT-STRATEGIES.md) and [author protocol](AI-BOT-AUTHORING.md).
 
 ## Define and register a strategy
 

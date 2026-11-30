@@ -12,6 +12,7 @@ function actionLabel(kind) {
     case 'band': return t('选择开局策略');
     case 'command': return t('使用策略主动技能');
     case 'commandPick': return t('选择策略主动技能');
+    case 'pluginFallback': return t('切回内置 AI');
     default: return kind;
   }
 }
@@ -86,6 +87,7 @@ export function BotOps({ log, gd, player }) {
         const el = e.currentTarget;
         followTail.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
       }}>
+        ${player.aiBotStrategy ? html`<p>${t('AI 策略')} · ${player.aiBotStrategy.name} v${player.aiBotStrategy.version}</p>` : null}
         ${band ? html`<p>${t('策略')} · ${band}</p>` : null}
         <ol class="gm__bot-ops-log" data-testid="bot-ops-log">
           ${rows.map(({ event, sold }) => html`<li key=${event.n} data-event=${event.kind}>
