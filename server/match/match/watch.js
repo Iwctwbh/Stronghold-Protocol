@@ -19,12 +19,16 @@ export class MatchWatch {
   addSpectator(playerId) {
     if (this.disposed) return;
     const s = this._spectator(playerId);
-    if (s) this.guard(() => this._resync(s));
+    if (s) {
+      this.clientAi?.reconnect(playerId);
+      this.guard(() => this._resync(s));
+    }
   }
 
   /** The spectator left (room.leave / g.leave, removed by the host, reconnect window expired). */
   removeSpectator(playerId) {
     if (!this.spectators.delete(playerId)) return;
+    this.clientAi?.disconnect(playerId);
     this.watchers.delete(playerId);
     if (this.spectatorReady) {
       this.spectatorReady.clear();

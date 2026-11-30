@@ -94,6 +94,10 @@ export class MatchInfra {
   /** The strategy that plays a bot-controlled seat: its SP_BOT_STRATEGY_SEATS override, else the match's (#816 P1). */
   botFor(ps) { return this.seatBots[ps.seat] ?? this.bot; }
 
+  startBotDecision(ps, decision, bot = this.botFor(ps)) {
+    return this.clientAi?.start(ps, decision) || bot.decide?.(this, ps, decision);
+  }
+
   /** All acquisition paths share the regulation ban, including named rewards and grants outside the pool. */
   chessExcluded(rec) {
     return this.gd.regulationBondDraw && this.gd.bondsExclude(rec, new Set([...this.disabledBonds, ...this.staticInactiveBonds]));
@@ -163,6 +167,7 @@ export class MatchInfra {
 
   dispatch(ps, hook, ev = {}, opts = {}) {
     this.externalAI?.observe(ps, hook, ev);
+    this.clientAi?.observe(ps, hook, ev);
     try { return this.dispatcher.dispatch(ps, hook, ev, opts); } catch (e) { this.reportError(`dispatch ${hook}`, e); return ev; }
   }
 

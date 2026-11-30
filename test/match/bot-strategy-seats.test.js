@@ -235,3 +235,38 @@ test('changing observer playback interval preserves AI actions and RNG state', (
   };
   assert.deepEqual(trace(0), trace(500));
 });
+
+
+test('client AI sends observations only to its operator and cannot replay or cross seats', (t) => {
+  cleanEnv(t);
+  const plugin = { id: 'fixture', name: 'Fixture', version: '1.0.0', build: 'a'.repeat(64) };
+  const h = bots({ data: getVersionData(REGULATION), difficulty: 'ABYSS', bots: 4, modeId: 'mode_multi_abyss',
+    spectators: ['host', 'friend'], manualRounds: true, botForecastEnabled: false,
+    clientAi: [{ seat: 0, playerId: 'host', plugin }] });
+  const { m } = h;
+  t.after(() => m.dispose());
+  const decisions = () => h.sent.filter(([, frame]) => frame.t === 'm.aiDecision');
+  h.start();
+  assert.ok(h.run(() => decisions().length > 0));
+  const [recipient, begin] = decisions()[0];
+  assert.equal(recipient, 'host');
+  assert.equal(begin.seat, 0);
+  assert.equal(begin.observation.own.seat, 0);
+  assert.ok(!Object.hasOwn(begin.observation.public, 'botOps'));
+  assert.ok(!Object.hasOwn(begin.observation.public, 'hiddenBossId'));
+  assert.ok(!Object.hasOwn(begin.observation, 'seed'));
+  const send = (who, frame, action) => m.handle(who, { t: 'g.aiAction', seat: frame.seat, id: frame.observation.id, action });
+  assert.equal(send('friend', begin, null).error, 'BAD_TARGET');
+  assert.equal(send('host', begin, { t: 'g.spectatorReady', round: 1, on: true }).ok, true);
+  const retry = decisions().at(-1)[1];
+  assert.equal(retry.observation.feedback.error, 'BAD_MSG');
+  assert.equal(send('host', begin, null).error, 'BAD_TARGET');
+  assert.equal(send('host', retry, { t: 'g.band', bandId: retry.observation.context.bands[0] }).ok, true);
+  assert.ok(m.botOps.some(event => event.seat === 0 && event.kind === 'band' && event.clientStrategy === plugin.id));
+  assert.ok(h.run(() => decisions().some(([, frame]) => frame.observation.context.kind === 'prep')));
+  const prep = decisions().at(-1)[1];
+  assert.equal(prep.observation.context.kind, 'prep');
+  m.onDisconnect('host');
+  assert.equal(send('host', prep, { t: 'g.ready', ready: true }).error, 'BAD_TARGET');
+  assert.ok(m.botOps.some(event => event.seat === 0 && event.kind === 'clientFallback' && event.reason === 'disconnect'));
+});

@@ -422,6 +422,8 @@ export class Room {
     this.hostId = null;
     this.spectatorMatch = false;
     /** @type {boolean | undefined} */
+    this.clientAiPackages = new Map();
+    this.clientAiSeats = new Map();
     this.botForecast = undefined;
     this.botOpInterval = DEFAULT_BOT_OP_INTERVAL;
     /** @type {(Seat | null)[]} */
@@ -493,6 +495,13 @@ export class Room {
       : this.mode === 'coop' && this.spectators.length > 0 && !this.activeHumans().length;
   }
 
+  availableClientAi() {
+    return this.spectators.filter(s => s.connected).flatMap(s => {
+      const plugin = this.clientAiPackages.get(s.playerId);
+      return plugin?.gameVersion === this.version ? [{ playerId: s.playerId, operator: s.name, ...plugin }] : [];
+    });
+  }
+
   humanMembers() { return this.aiSpectator ? this.spectators : this.activeHumans(); }
 
   /**
@@ -512,6 +521,8 @@ export class Room {
       ...(this.mode === 'coop' ? { botOpInterval: this.botOpInterval } : {}),
       ...(this.botForecast !== undefined ? { botForecast: this.botForecast } : {}),
       inMatch: !!this.match,
+      ...(this.clientAiPackages.size && { clientAiPackages: this.availableClientAi() }),
+      ...(this.clientAiSeats.size && { clientAiSeats: Object.fromEntries(this.clientAiSeats) }),
       seats: this.seats.map((s) => (s
         ? { seat: s.seat, playerId: s.playerId, name: s.name, isBot: s.isBot, ready: s.ready, connected: s.connected && !s.left,
           // a room with gameplay plugins (header "Gameplay plugins"): has this player's page loaded and checked its content?
@@ -857,6 +868,9 @@ export class Lobby {
       case 'room.aiRequest':
       case 'room.aiVote': return aiTakeover(this, session, msg);
       case 'room.addBot': return this.addBot(session);
+      case 'room.aiRegister': return this.registerClientAi(session, msg);
+      case 'room.aiAssign': return this.assignClientAi(session, msg);
+      case 'room.aiAccept': return this.acceptClientAi(session, msg);
       case 'room.setBotStrategy': return this.setBotStrategy(session, msg);
       case 'room.setBotOpInterval': return this.setBotOpInterval(session, msg);
       case 'room.setBotForecast': return this.setBotForecast(session, msg);
@@ -922,7 +936,7 @@ export class Lobby {
     if (player && room.versionVote?.voters.includes(session.playerId)) this.voidVersionVote(room, 'members');
     // a spectator's seat is kept like a player's (nothing to tell the match: it plays no field)
     if (room.match) {
-      if (player) {
+      if (player || room.clientAiPackages.has(session.playerId)) {
         // a match in a match host hears it in order with the room's messages (header "Gameplay plugins") — not at
         // all when the player is back by then (the resync after the reconnect tells it onReconnect)
         if (this.queuedRoom(session)) this.queueEvent(room, () => { if (!session.connected) this.callMatch(room, 'onDisconnect', session.playerId); });
@@ -1713,6 +1727,42 @@ export class Lobby {
     room.seats[idx] = { seat: idx, playerId, name, isBot: true, ready: true, connected: true, left: false };
   }
 
+  registerClientAi(session, { id, name, version, gameVersion, build }) {
+    const room = this.roomOf(session);
+    if (!room?.spectatorOf(session.playerId) || room.match || room.test || room.version !== gameVersion) return fail(ERR.BAD_TARGET);
+    const old = room.clientAiPackages.get(session.playerId);
+    room.clientAiPackages.set(session.playerId, { id, name, version, gameVersion, build });
+    for (const [seat, assignment] of room.clientAiSeats) {
+      if (assignment.playerId === session.playerId && (assignment.build !== build || old?.id !== id || old?.version !== version)) room.clientAiSeats.delete(seat);
+    }
+    this.broadcastState(room);
+    return OK;
+  }
+
+  assignClientAi(session, { seat, playerId }) {
+    const room = this.roomOf(session);
+    if (!room || room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (!room.aiSpectator || room.match || !room.seats[seat]?.isBot) return fail(ERR.BAD_TARGET);
+    if (playerId === null) room.clientAiSeats.delete(seat);
+    else {
+      const plugin = room.availableClientAi().find(p => p.playerId === playerId);
+      if (!plugin) return fail(ERR.BAD_TARGET);
+      room.clientAiSeats.set(seat, { playerId, build: plugin.build, accepted: playerId === session.playerId });
+    }
+    this.broadcastState(room);
+    return OK;
+  }
+
+  acceptClientAi(session, { seat, build }) {
+    const room = this.roomOf(session);
+    const assignment = room?.clientAiSeats.get(seat);
+    if (!room || room.match || !room.aiSpectator || assignment?.playerId !== session.playerId || assignment.build !== build
+      || !room.availableClientAi().some(p => p.playerId === session.playerId && p.build === build)) return fail(ERR.BAD_TARGET);
+    assignment.accepted = true;
+    this.broadcastState(room);
+    return OK;
+  }
+
   setBotStrategy(session, { seat, strategy }) {
     const room = this.roomOf(session);
     if (!room) return fail(ERR.NOT_IN_ROOM);
@@ -1720,6 +1770,7 @@ export class Lobby {
     if (room.match) return fail(ERR.ROOM_STARTED);
     const target = room.seats[seat];
     if (!target?.isBot || (strategy !== 'default' && !roomBotStrategies().includes(strategy))) return fail(ERR.BAD_TARGET);
+    room.clientAiSeats.delete(seat);
     if (strategy === 'default') delete target.botStrategy;
     else target.botStrategy = strategy;
     this.broadcastState(room);
@@ -1757,6 +1808,7 @@ export class Lobby {
     this.dropReplay(room, session.playerId);
     const target = room.seats[seat];
     if (!target || !target.isBot) return fail(ERR.BAD_TARGET, 'seat does not hold an AI');
+    room.clientAiSeats.delete(seat);
     room.seats[seat] = null;
     this.broadcastState(room);
     return OK;
@@ -2133,6 +2185,14 @@ export class Lobby {
     const host = room.seatOf(room.hostId);
     if (host) host.ready = true;
     const spectatorMatch = room.aiSpectator;
+    const clientAi = [];
+    if (spectatorMatch) for (const [seat, assignment] of room.clientAiSeats) {
+      const plugin = room.clientAiPackages.get(assignment.playerId);
+      if (assignment.accepted && room.seats[seat]?.isBot && room.spectatorOf(assignment.playerId)?.connected
+        && plugin?.build === assignment.build && plugin.gameVersion === room.version) {
+        clientAi.push({ seat, playerId: assignment.playerId, plugin });
+      }
+    }
     const availableStrategies = roomBotStrategies();
     const botStrategySeats = Object.fromEntries(room.seats.filter(seat => seat?.isBot && (seat.botStrategy || spectatorMatch))
       .map(seat => [seat.seat, availableStrategies.includes(seat.botStrategy) ? seat.botStrategy : 'legacy']));
@@ -2171,6 +2231,7 @@ export class Lobby {
         aiPicksLast: room.mode !== 'solo' && room.aiPicksLast === true,
         seats,
         ...(Object.keys(botStrategySeats).length ? { botStrategySeats } : {}),
+        ...(clientAi.length ? { clientAi } : {}),
         ...(room.botForecast !== undefined ? { botForecastEnabled: room.botForecast } : {}),
         // the spectator seats (header): watched like eliminated players, never players
         spectators: room.spectators.map((s) => s.playerId),
@@ -2415,7 +2476,7 @@ export class Lobby {
       this.removeMember(room, session.playerId);
       return OK;
     }
-    const spectatorControl = room.aiSpectator && msg.t === 'g.spectatorReady';
+    const spectatorControl = room.aiSpectator && (msg.t === 'g.spectatorReady' || msg.t === 'g.aiAction');
     if (msg.t !== 'g.watch' && !spectatorControl && !(room.test && msg.t === 'g.test') && room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
     let res;
     try {
@@ -2561,6 +2622,8 @@ export class Lobby {
     if (i < 0) return false;
     room.spectators.splice(i, 1);
     if (room.disposed) return true;
+    room.clientAiPackages.delete(playerId);
+    for (const [seat, assignment] of room.clientAiSeats) if (assignment.playerId === playerId) room.clientAiSeats.delete(seat);
     this.callMatch(room, 'removeSpectator', playerId);
     if (!room.humanMembers().length) { this.disposeRoom(room, 'empty'); return true; }
     if (room.hostId === playerId) this.migrateHost(room);

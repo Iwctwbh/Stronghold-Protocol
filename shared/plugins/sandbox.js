@@ -126,8 +126,31 @@ function compileModule(source, parse) {
 export function loadSandboxPlugin({ plugin, sp, parse }) {
   if (plugin?.class !== 'script') throw denied('PLUGIN_SANDBOX_CLASS', 'only script plugins enter SES');
   const entryPoints = plugin.entries || [plugin.entry];
+  const modules = new Map([['sp:sdk@1', globalThis.harden({ ...sp, default: sp, sp })]]);
+  const { compartment, namespaces } = loadSandboxModules(plugin.files, entryPoints, parse, sp, modules);
+  for (const entry of entryPoints) {
+    const setup = namespaces.get(entry)?.default;
+    if (typeof setup !== 'function') throw denied('PLUGIN_SANDBOX_SYNTAX', 'export default function setup(sp) required');
+    if (setup(sp)?.then) throw denied('PLUGIN_SANDBOX_SYNTAX', 'setup must be synchronous');
+  }
+  return compartment;
+}
+
+/** Load a decision function with no SDK endowment or host capabilities. */
+export function loadSandboxAiBot(sources, parse) {
+  const files = Object.fromEntries(Object.entries(sources).map(([file, source]) => {
+    const bytes = new TextEncoder().encode(source);
+    return [file, { bytes, sha256: sha256Hex(bytes) }];
+  }));
+  const { namespaces } = loadSandboxModules(files, ['bot.js'], parse, undefined, new Map());
+  const decide = namespaces.get('bot.js')?.default;
+  if (typeof decide !== 'function') throw denied('PLUGIN_SANDBOX_SYNTAX', 'export default function decide(observation) required');
+  return decide;
+}
+
+function loadSandboxModules(files, entryPoints, parse, sp, modules) {
   if (!entryPoints.length || entryPoints.some(p => !localPath(p))) throw denied('PLUGIN_SANDBOX_IMPORT', 'invalid entry');
-  const entries = Object.entries(plugin.files || {});
+  const entries = Object.entries(files || {});
   if (!entries.length || entries.length > SANDBOX_LIMITS.files) throw denied('PLUGIN_SANDBOX_LIMIT', 'file count');
   const compiled = new Map();
   let total = 0;
@@ -143,7 +166,7 @@ export function loadSandboxPlugin({ plugin, sp, parse }) {
   // Check the entire graph before any setup code can register effects.
   const visiting = new Set(), order = [], seen = new Set();
   const visit = path => {
-    if (path === 'sp:sdk@1' || seen.has(path)) return;
+    if (modules.has(path) || seen.has(path)) return;
     if (visiting.has(path)) throw denied('PLUGIN_SANDBOX_IMPORT', 'cyclic imports');
     const m = compiled.get(path);
     if (!m) throw denied('PLUGIN_SANDBOX_IMPORT', path);
@@ -154,15 +177,9 @@ export function loadSandboxPlugin({ plugin, sp, parse }) {
   };
   entryPoints.forEach(visit);
   const compartment = createPluginCompartment(sp);
-  const modules = new Map([['sp:sdk@1', globalThis.harden({ ...sp, default: sp, sp })]]);
   for (const path of order) modules.set(path, compartment.evaluate(compiled.get(path).code)(
     globalThis.harden(compiled.get(path).paths.map(p => modules.get(p)))));
-  for (const entry of entryPoints) {
-    const setup = modules.get(entry)?.default;
-    if (typeof setup !== 'function') throw denied('PLUGIN_SANDBOX_SYNTAX', 'export default function setup(sp) required');
-    if (setup(sp)?.then) throw denied('PLUGIN_SANDBOX_SYNTAX', 'setup must be synchronous');
-  }
-  return compartment;
+  return { compartment, namespaces: modules };
 }
 
 /** Low-level loader; the production descriptor adapter below supplies the SDK. */

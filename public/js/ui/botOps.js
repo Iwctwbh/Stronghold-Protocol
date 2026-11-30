@@ -11,6 +11,7 @@ function actionLabel(kind) {
     case 'level': return t('升级调度中心');
     case 'band': return t('选择开局策略');
     case 'command': return t('使用策略主动技能');
+    case 'clientFallback': return t('切回内置 AI');
     case 'commandPick': return t('选择策略主动技能');
     default: return kind;
   }

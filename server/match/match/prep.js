@@ -30,7 +30,9 @@ export class MatchPrep {
   /** Observe a completed live action without drawing random values or changing bot execution. */
   logBotOperation(ps, kind, details = {}) {
     if (!this.botOps || !ps.isBot) return;
-    this.botOps.push({ n: ++this.botOpSeq, seat: ps.seat, kind, ...details });
+    const client = this.clientAiApplying;
+    this.botOps.push({ n: ++this.botOpSeq, seat: ps.seat, kind, ...details,
+      ...(client?.playerId === ps.playerId && { clientStrategy: client.strategy, build: client.build }) });
     this.markPublic();
   }
 
@@ -162,7 +164,7 @@ export class MatchPrep {
     };
     this.later(this.scaled(DELAYS.BOT_ACTION + i * DELAYS.BOT_STAGGER), () => {
       if (!valid()) return;
-      if (this.botFor(ps).decide?.(this, ps, { kind: 'prep', valid, complete: () => ps.ready,
+      if (this.startBotDecision(ps, { kind: 'prep', valid, complete: () => ps.ready,
         fallback: () => this.later(0, begin) })) return;
       begin();
     });

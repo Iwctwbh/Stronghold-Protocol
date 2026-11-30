@@ -153,6 +153,7 @@ export class MatchSettle {
     this.offersDispose();
     this.ended = true;
     this.externalAI?.close();
+    this.clientAi?.close();
     if (this.runner) { try { this.runner.stop(); } catch { /* ignore */ } this.runner = null; }
     this._stopClientCombat();
     this.cancel(this._phaseTimer);
@@ -180,7 +181,8 @@ export class MatchSettle {
         schema: 'stronghold-ai-operations-v1',
         roomCode: this.opts.roomCode,
         version: this.version ?? this.gd.config.version?.id,
-        seats: this.order.map(ps => ({ seat: ps.seat, name: ps.name, bandId: ps.bandId, strategy: this.botFor(ps).id })),
+        seats: this.order.map(ps => ({ seat: ps.seat, name: ps.name, bandId: ps.bandId, strategy: this.botFor(ps).id,
+          ...(this.clientAi?.assignments.get(ps.seat)?.plugin && { clientStrategy: this.clientAi.assignments.get(ps.seat).plugin }) })),
         rounds: [...this.botOpsHistory, { round: Math.max(1, this.round), events: this.botOps.slice() }],
       };
     }

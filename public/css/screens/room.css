@@ -890,3 +890,5 @@
   border: 1px solid #536960;
   font: inherit;
 }
+
+.rs-client-ai { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .6rem; margin: .3rem; font-size: .82rem; }

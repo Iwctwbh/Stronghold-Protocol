@@ -173,9 +173,9 @@ export class MatchPhases {
         if (this.bandTaken(id, ps.playerId)) id = this.gd.bandIds().find((b) => !this.bandTaken(b, ps.playerId)) || id;
         this._applyBand(ps, id, { dedupe: true });
       };
-      if (bot.decide?.(this, ps, { kind: 'band',
+      if (this.startBotDecision(ps, { kind: 'band',
         valid: () => this.phase === PHASE.BAND_DRAFT && token === this._turnToken,
-        complete: () => token !== this._turnToken || !!this.draft?.picks[ps.playerId], fallback })) return;
+        complete: () => token !== this._turnToken || !!this.draft?.picks[ps.playerId], fallback }, bot)) return;
       fallback();
     });
   }

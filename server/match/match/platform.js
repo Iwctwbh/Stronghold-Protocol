@@ -37,6 +37,7 @@ export class MatchPlatform {
   handle(playerId, msg) {
     const ps = this.players.get(playerId) || this.spectators.get(playerId);
     if (!ps || ps.isBot || ps.left) return fail(ERR.NOT_IN_ROOM);
+    if (msg.t === 'g.aiAction') return this.clientAi?.receive(playerId, msg) ?? fail(ERR.BAD_TARGET);
     return this._handleSeatIntent(ps, msg);
   }
 
@@ -197,6 +198,11 @@ export class MatchPlatform {
   }
 
   onDisconnect(playerId) {
+    const spectator = this.spectators.get(playerId);
+    if (spectator) {
+      this.guard(() => this.clientAi?.disconnect(playerId));
+      return;
+    }
     const ps = this.players.get(playerId);
     if (!ps || ps.isBot || this.disposed) return;
     this.guard(() => {
@@ -328,6 +334,7 @@ export class MatchPlatform {
     if (this.disposed) return;
     this.disposed = true;
     this.externalAI?.close();
+    this.clientAi?.close();
     if (this.runner) { try { this.runner.stop(); } catch { /* ignore */ } }
     this._stopClientCombat();
     this._cancelRehearsal();
