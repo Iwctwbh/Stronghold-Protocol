@@ -36,7 +36,7 @@ export function botOpRows(events, seat, through) {
 export function BotOps({ log, gd, player }) {
   const [open, setOpen] = useState(true);
   const [played, setPlayed] = useState(0);
-  const [previousFor, setPreviousFor] = useState(null);
+  const [selected, setSelected] = useState(null);
   const body = useRef(null);
   const followTail = useRef(true);
   const { events, interval } = log;
@@ -51,16 +51,21 @@ export function BotOps({ log, gd, player }) {
   const commands = useMemo(() => new Map(gd.list('bands').flatMap(band =>
     (band.skills || []).map(skill => [skill.effectId, skill.desc?.split('\n')[0] || band.name]))), [gd]);
   const name = offer => offer && ((offer.item ? gd.item(offer.id) : gd.chess(offer.id))?.name || offer.id);
-  const identity = player.playerId + ':' + log.round;
-  const showingPrevious = !!log.previous && previousFor === identity;
-  useEffect(() => setPreviousFor(null), [identity]);
-  const rows = showingPrevious ? botOpRows(log.previous.events, player.seat, Infinity)
+  const history = log.history ?? (log.previous ? [log.previous] : []);
+  const rounds = [...history.map(entry => entry.round), log.round];
+  const archived = selected?.playerId === player.playerId ? history.find(entry => entry.round === selected.round) : null;
+  const round = archived?.round ?? log.round;
+  const index = rounds.indexOf(round);
+  const historical = !!archived;
+  const select = (target) => setSelected(target === log.round ? null : { playerId: player.playerId, round: target });
+  useEffect(() => setSelected(null), [player.playerId]);
+  const rows = archived ? botOpRows(archived.events, player.seat, Infinity)
     : botOpRows(events, player.seat, interval === 0 ? Infinity : played);
   const newest = rows.at(-1)?.event.n;
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
     followTail.current = !body.current || body.current.scrollHeight <= body.current.clientHeight + 4;
-  }, [player.playerId, log.round, showingPrevious, open]);
+  }, [player.playerId, round, open]);
   useLayoutEffect(() => {
     if (followTail.current && body.current) body.current.scrollTop = body.current.scrollHeight;
   }, [newest]);
@@ -72,9 +77,10 @@ export function BotOps({ log, gd, player }) {
         ${open ? html`<span>${player.name}</span>` : null}
       </header>
       ${open ? html`<div class="gm__bot-ops-head gm__bot-ops-rounds">
-        <button type="button" disabled=${!log.previous} aria-pressed=${showingPrevious} onClick=${() => setPreviousFor(identity)}>${t('上一回合')}</button>
-        <button type="button" aria-pressed=${!showingPrevious} onClick=${() => setPreviousFor(null)}>${t('当前回合')}</button>
-        <span class="num">R${showingPrevious ? log.previous.round : log.round}</span>
+        <button type="button" disabled=${index <= 0} onClick=${() => select(rounds[index - 1])}>${t('上一回合')}</button>
+        <span class="num">R${round} / R${log.round}</span>
+        <button type="button" disabled=${!historical} onClick=${() => select(rounds[index + 1])}>${t('下一回合')}</button>
+        <button type="button" disabled=${!historical} onClick=${() => setSelected(null)}>${t('当前回合')}</button>
       </div>` : null}
       ${open ? html`<div class="gm__bot-ops-body" ref=${body} onScroll=${e => {
         const el = e.currentTarget;
@@ -95,7 +101,7 @@ export function BotOps({ log, gd, player }) {
           </li>`)}
         </ol>
       </div>` : null}
-      ${open && !showingPrevious && next != null ? html`<footer class="gm__bot-ops-head">
+      ${open && !historical && next != null ? html`<footer class="gm__bot-ops-head">
         <${Button} size="sm" variant="secondary" onClick=${() => { followTail.current = true; setPlayed(last); }}>${t('跳到最新操作')}<//>
       </footer>` : null}
     </aside>`;

@@ -2569,5 +2569,6 @@
   "上一回合": "Previous round",
   "当前回合": "Current round",
   "策略刷新商店": "Strategy refreshed the shop",
-  "导出 AI 操作日志": "Export AI action log"
+  "导出 AI 操作日志": "Export AI action log",
+  "下一回合": "Next round"
 }
