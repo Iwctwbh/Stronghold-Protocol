@@ -923,3 +923,5 @@
   border: 1px solid #536960;
   font: inherit;
 }
+
+.rs-ai-op-interval { display: flex; align-items: center; gap: .08rem; padding: .05rem .1rem; color: var(--text-md); }

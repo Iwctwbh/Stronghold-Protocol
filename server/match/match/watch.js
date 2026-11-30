@@ -26,8 +26,8 @@ export class MatchWatch {
   removeSpectator(playerId) {
     if (!this.spectators.delete(playerId)) return;
     this.watchers.delete(playerId);
-    if (this.pendingRound) {
-      this.pendingRound.ready.clear();
+    if (this.spectatorReady) {
+      this.spectatorReady.clear();
       this.markPublic();
       this.flush();
     }
@@ -40,8 +40,8 @@ export class MatchWatch {
     if (!s) {
       s = Object.freeze({ playerId, isBot: false, left: false, alive: false, connected: true, spectator: true });
       this.spectators.set(playerId, s);
-      if (this.pendingRound) {
-        this.pendingRound.ready.clear();
+      if (this.spectatorReady) {
+        this.spectatorReady.clear();
         this.markPublic();
         this.flush();
       }

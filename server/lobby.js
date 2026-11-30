@@ -235,7 +235,7 @@
 
 import { aiTakeover, resetAiTakeover, reconcileAiTakeover, afterReconcile } from './aiTakeover.js';
 import { randomBytes, randomInt } from 'node:crypto';
-import { roomBotStrategies, SIMBENCH_LTS, SIMBENCH_VERSION } from '../shared/roomBots.js';
+import { BOT_OP_INTERVALS, DEFAULT_BOT_OP_INTERVAL, roomBotStrategies, SIMBENCH_LTS, SIMBENCH_VERSION } from '../shared/roomBots.js';
 import { DIFFICULTIES, ERR, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, modeIdFor } from '../shared/constants.js';
 import { checkLoadout, checkLoadoutOps, cultivationCharIds, checkNotOwned, checkDiyPicks, charPotentialChanges, checkSkinSelection, operatorCharIds } from '../shared/protocol.js';
 import { encode, isErrCode, sendRaw, sendSession } from './net.js';
@@ -423,6 +423,7 @@ export class Room {
     this.aiSpectator = false;
     /** @type {boolean | undefined} */
     this.botForecast = undefined;
+    this.botOpInterval = DEFAULT_BOT_OP_INTERVAL;
     /** @type {(Seat | null)[]} */
     this.seats = new Array(MAX_SEATS).fill(null);
     /** @type {{ playerId: string, name: string, connected: boolean, content?: 'ready' | 'failed' | null, contentGen?: number }[]} spectator seats, ≤ MAX_SPECTATORS (header) */
@@ -502,7 +503,7 @@ export class Room {
       mode: this.mode,
       difficulty: this.difficulty,
       aiPicksLast: this.aiPicksLast,
-      ...(this.aiSpectator ? { aiSpectator: true } : {}),
+      ...(this.aiSpectator ? { aiSpectator: true, botOpInterval: this.botOpInterval } : {}),
       ...(this.botForecast !== undefined ? { botForecast: this.botForecast } : {}),
       inMatch: !!this.match,
       seats: this.seats.map((s) => (s
@@ -851,6 +852,7 @@ export class Lobby {
       case 'room.aiVote': return aiTakeover(this, session, msg);
       case 'room.addBot': return this.addBot(session);
       case 'room.setBotStrategy': return this.setBotStrategy(session, msg);
+      case 'room.setBotOpInterval': return this.setBotOpInterval(session, msg);
       case 'room.setBotForecast': return this.setBotForecast(session, msg);
       case 'room.removeBot': return this.removeBot(session, msg);
       case 'room.kick': return this.kick(session, msg);
@@ -1725,6 +1727,18 @@ export class Lobby {
     return OK;
   }
 
+  setBotOpInterval(session, { ms }) {
+    const room = this.roomOf(session);
+    if (!room) return fail(ERR.NOT_IN_ROOM);
+    if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
+    if (room.match) return fail(ERR.ROOM_STARTED);
+    if (!room.aiSpectator) return fail(ERR.BAD_TARGET);
+    if (!BOT_OP_INTERVALS.includes(ms)) return fail(ERR.BAD_TARGET);
+    room.botOpInterval = ms;
+    this.broadcastState(room);
+    return OK;
+  }
+
   setBotForecast(session, { on }) {
     const room = this.roomOf(session);
     if (!room) return fail(ERR.NOT_IN_ROOM);
@@ -2159,7 +2173,7 @@ export class Lobby {
         ...(room.botForecast !== undefined ? { botForecastEnabled: room.botForecast } : {}),
         // the spectator seats (header): watched like eliminated players, never players
         spectators: room.spectators.map((s) => s.playerId),
-        ...(room.aiSpectator ? { manualRounds: true } : {}),
+        ...(room.aiSpectator ? { manualRounds: true, botOpInterval: room.botOpInterval } : {}),
         // the room's host: the current executor of a delegated bot layout rehearsal (DESIGN §14; setHost follows a
         // migration while the match runs)
         hostId: room.hostId,
@@ -2399,7 +2413,7 @@ export class Lobby {
       this.removeMember(room, session.playerId);
       return OK;
     }
-    const spectatorControl = room.aiSpectator && msg.t === 'g.nextRound';
+    const spectatorControl = room.aiSpectator && msg.t === 'g.spectatorReady';
     if (msg.t !== 'g.watch' && !spectatorControl && !(room.test && msg.t === 'g.test') && room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
     let res;
     try {

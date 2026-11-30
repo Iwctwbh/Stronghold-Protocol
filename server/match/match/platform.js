@@ -104,7 +104,7 @@ export class MatchPlatform {
   /** Shared human / external-AI semantic validation and dispatch. C2S schema: net.js / the adapter. */
   _handleSeatIntent(ps, msg) {
     // Spectators can ready the next round in a manually paced room.
-    const spectatorControl = this.opts.manualRounds && msg?.t === 'g.nextRound';
+    const spectatorControl = this.opts.manualRounds && msg?.t === 'g.spectatorReady';
     if (ps.spectator && msg?.t !== 'g.watch' && !spectatorControl) {
       // g.test shares the host's rate bucket (applyTestCommand audits SPECTATOR after the stamp).
       if (this.test && msg?.t === 'g.test') {

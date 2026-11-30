@@ -49,7 +49,7 @@
 
 import { useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
 import { DIFFICULTY_NAMES, DIFFICULTY_COLORS, MAX_SEATS, MAX_SPECTATORS } from '../../../shared/constants.js';
-import { roomBotStrategies, SIMBENCH_LTS } from '../../../shared/roomBots.js';
+import { BOT_OP_INTERVALS, DEFAULT_BOT_OP_INTERVAL, roomBotStrategies, SIMBENCH_LTS } from '../../../shared/roomBots.js';
 import {
   html, Button, Icon, MicroLabel, PingPill, AvatarFrame, DifficultyIcon, Tooltip, Spinner, confirmDialog, doctorNo, Modal,
   TextField,
@@ -591,6 +591,7 @@ export function RoomScreen() {
   const start = () => run('start', () => net.request('room.start', {}));
   const addBot = () => run('add', () => net.request('room.addBot', {}));
   const setBotStrategy = (seat, strategy) => run('bot-strategy', () => net.request('room.setBotStrategy', { seat, strategy }));
+  const setBotOpInterval = (ms) => run('bot-op-interval', () => net.request('room.setBotOpInterval', { ms }));
   const setBotForecast = (on) => run('bot-forecast', () => net.request('room.setBotForecast', { on }));
   const removeBot = (seat) => run(`rm${seat}`, () => net.request('room.removeBot', { seat }));
   // the host removes a human before the match (community report #17): asked first; the player may join again. The
@@ -795,6 +796,12 @@ export function RoomScreen() {
         <input type="checkbox" data-testid="room-bot-forecast" checked=${room.botForecast !== false}
           disabled=${!facts.isHost || !!busy || room.inMatch} onChange=${e => setBotForecast(e.currentTarget.checked)} />
         ${t('AI 战前预演')}
+      </label>` : null}
+      ${room.aiSpectator ? html`<label class="rs-ai-op-interval">${t('AI 操作显示间隔')}
+        <select data-testid="room-bot-op-interval" disabled=${!facts.isHost || !!busy || room.inMatch}
+          value=${room.botOpInterval ?? DEFAULT_BOT_OP_INTERVAL} onChange=${e => setBotOpInterval(Number(e.currentTarget.value))}>
+          ${BOT_OP_INTERVALS.map(ms => html`<option key=${ms} value=${ms}>${ms} ms</option>`)}
+        </select>
       </label>` : null}
     </div>
     <${VersionVote} room=${room} />

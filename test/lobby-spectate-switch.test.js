@@ -181,11 +181,16 @@ test('two spectators launch four independently configured AI seats', (t) => {
   ok(lobby.setBotStrategy(host, { seat: 1, strategy: 'adaptive' }));
   ok(lobby.setBotStrategy(host, { seat: 2, strategy: 'ioleta' }));
   ok(lobby.setBotForecast(host, { on: false }));
+  assert.equal(lobby.setBotOpInterval(guest, { ms: 250 }).error, ERR.NOT_HOST);
+  assert.equal(lobby.setBotOpInterval(host, { ms: 123 }).error, ERR.BAD_TARGET);
+  ok(lobby.setBotOpInterval(host, { ms: 250 }));
+  assert.equal(room.toState().botOpInterval, 250);
   assert.equal(room.toState().botForecast, false);
   assert.equal(room.toState().seats[2].botStrategy, 'ioleta');
   ok(lobby.start(host));
   assert.deepEqual(matchOptions().botStrategySeats, { 0: 'legacy', 1: 'adaptive', 2: 'ioleta', 3: 'legacy' });
   assert.equal(matchOptions().botForecastEnabled, false);
+  assert.equal(matchOptions().botOpInterval, 250);
   assert.ok(matchOptions().seats.every(s => s.isBot));
   assert.deepEqual(matchOptions().spectators, [host.playerId, guest.playerId]);
   lobby.removeMember(room, host.playerId);

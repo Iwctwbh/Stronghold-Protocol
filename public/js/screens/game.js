@@ -91,6 +91,7 @@ import { useFieldView } from '../ui/fieldHost.js';
 import { TopBar, liveLp, ownLeaks, uniteRemaining, tempInfo, tempReadyReason } from '../ui/hud.js';
 import { BondStrip, BondPopup } from '../ui/bondStrip.js';
 import { TeamPanel } from '../ui/teamPanel.js';
+import { BotOps } from '../ui/botOps.js';
 import { ShopBar } from '../ui/shopBar.js';
 import { regLook } from '../ui/regHud.js';
 import { selectedBondTimers } from '../ui/bondTimers.js';
@@ -346,7 +347,7 @@ function MatchScreen() {
   const [camKind, setCamKind] = useState('prep');        // kind of the last camera request (data-camera)
   const [replace, setReplace] = useState(null);          // equip-replace dialog: { request, resolve }
   const [pauseBusy, setPauseBusy] = useState(false);
-  const [nextRoundBusy, setNextRoundBusy] = useState(false);
+  const [spectatorReadyBusy, setSpectatorReadyBusy] = useState(false);
   // the leader ranking (ui/leaderRank.js, every version since §37.149). Shown whenever m.public carries leaderTop —
   // spectators included.
   // The 隐藏 choice is this browser's, remembered across reloads.
@@ -1978,13 +1979,14 @@ function MatchScreen() {
       ${spectator && pub?.roundReady?.round ? html`
         <div class="gm__next-round">
           <span role="status">${pub.roundReady.ready.length} / ${pub.roundReady.total}</span>
-          <${Button} data-testid="watch-next-round" disabled=${nextRoundBusy} onClick=${async () => {
+          <${Button} data-testid="watch-prep-ready" disabled=${spectatorReadyBusy} onClick=${async () => {
             const { round, ready } = pub.roundReady;
-            setNextRoundBusy(true);
-            try { await actions.nextRound(round, !ready.includes(myId)); } finally { setNextRoundBusy(false); }
-          }}>${pub.roundReady.ready.includes(myId) ? t('取消准备') : t('准备下一回合')}</${Button}>
+            setSpectatorReadyBusy(true);
+            try { await actions.spectatorReady(round, !ready.includes(myId)); } finally { setSpectatorReadyBusy(false); }
+          }}>${pub.roundReady.ready.includes(myId) ? t('取消准备') : t('准备就绪')}</${Button}>
         </div>` : null}
 
+      ${spectator && pub?.botOps && pub.players?.length ? html`<${BotOps} log=${pub.botOps} gd=${gd} players=${pub.players} />` : null}
       <div class=${cx('gm__bonds', pfBondRings && 'gm__bonds--pf')} style=${pfBondRings || null}>
         <button type="button" class="bonds-toggle" aria-expanded=${!bondsCollapsed} aria-controls="match-bond-strip"
           aria-label=${bondsCollapsed ? t('展开盟约') : t('收起盟约')} title=${bondsCollapsed ? t('展开盟约') : t('收起盟约')}

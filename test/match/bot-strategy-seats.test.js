@@ -194,35 +194,61 @@ test('SimBench LTS uses the configured seat and skips battle forecasts when disa
   assert.deepEqual(h.logs.error, []);
 });
 
-test('every spectator must ready before the next preparation starts', (t) => {
+test('every spectator must ready during prep before an AI battle starts', (t) => {
   cleanEnv(t);
   const h = bots({ data: getVersionData(SIMBENCH_VERSION), difficulty: 'ABYSS', bots: 4, modeId: 'mode_multi_abyss',
     spectators: ['host', 'friend'], hostId: 'host', manualRounds: true, botForecastEnabled: false });
   const { m } = h;
   t.after(() => m.dispose());
   m.clientCombat = false;
+  const ready = (id, round, on = true) => m.handle(id, { t: 'g.spectatorReady', round, on });
   h.start();
-  assert.ok(h.run(() => m.publicView().roundReady?.round === 2));
+  assert.ok(h.run(() => m.phase === 'PREP'));
   assert.equal(m.round, 1);
+  assert.equal(ready('host', 1).error, 'WRONG_PHASE');
+  assert.ok(h.run(() => m.publicView().roundReady?.round === 1));
   assert.equal(m.deadline, 0);
-  const ready = (id, round, on = true) => m.handle(id, { t: 'g.nextRound', round, on });
-  assert.equal(ready('host', 3).error, 'BAD_TARGET');
-  assert.equal(ready('friend', 2).ok, true);
-  assert.equal(m.round, 1);
+  assert.ok(m.order.every(ps => ps.ready));
+  const events = m.publicView().botOps.events;
+  assert.equal(events.filter(e => e.kind === 'band').length, 4);
+  assert.equal(events.filter(e => e.kind === 'shop').length, 4);
+  assert.ok(events.some(e => e.kind === 'buy' && e.id));
+  assert.equal(ready('host', 2).error, 'BAD_TARGET');
+  assert.equal(ready('host', 1).ok, true);
+  assert.equal(m.phase, 'PREP');
+  assert.equal(ready('host', 1, false).ok, true);
+  assert.equal(ready('friend', 1).ok, true);
+  assert.equal(m.phase, 'PREP');
   assert.deepEqual(m.publicView().roundReady.ready, ['friend']);
-  assert.equal(ready('friend', 2, false).ok, true);
+  assert.equal(ready('host', 1).ok, true);
+  assert.ok(h.run(() => m.phase === 'COMBAT'));
+  assert.equal(ready('host', 1).error, 'WRONG_PHASE');
+
+  assert.ok(h.run(() => m.publicView().roundReady?.round === 2));
+  assert.equal(m.phase, 'PREP');
+  assert.equal(m.round, 2);
   assert.equal(ready('host', 2).ok, true);
-  assert.equal(m.round, 1);
-  assert.equal(ready('friend', 2).ok, true);
-  assert.equal(m.round, 2);
-  assert.equal(ready('friend', 2).error, 'WRONG_PHASE');
-  assert.ok(h.run(() => m.publicView().roundReady?.round === 3));
-  assert.equal(ready('host', 3).ok, true);
   m.removeSpectator('friend');
-  assert.equal(m.round, 2);
-  assert.deepEqual(m.publicView().roundReady, { round: 3, ready: [], total: 1 });
-  assert.equal(ready('host', 3).ok, true);
+  assert.deepEqual(m.publicView().roundReady, { round: 2, ready: [], total: 1 });
+  assert.equal(ready('host', 2).ok, true);
+  assert.ok(h.run(() => m.phase === 'COMBAT'));
   assert.equal(m.publicView().roundReady, undefined);
-  assert.equal(m.round, 3);
   assert.deepEqual(h.logs.error, []);
+});
+
+test('changing observer playback interval preserves AI actions and RNG state', (t) => {
+  cleanEnv(t);
+  const trace = (botOpInterval) => {
+    const h = bots({ data: getVersionData(SIMBENCH_VERSION), difficulty: 'ABYSS', bots: 4, modeId: 'mode_multi_abyss',
+      spectators: ['host'], manualRounds: true, botForecastEnabled: false, botOpInterval });
+    const { m } = h;
+    t.after(() => m.dispose());
+    m.clientCombat = false;
+    h.start();
+    assert.ok(h.run(() => m.publicView().roundReady?.round === 1));
+    const log = m.publicView().botOps;
+    assert.equal(log.interval, botOpInterval);
+    return { events: log.events, players: m.order.map(ps => ps.privateView()), meta: m.rngMeta.state(), bots: m.rngBots.state() };
+  };
+  assert.deepEqual(trace(0), trace(500));
 });

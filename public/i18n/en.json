@@ -2559,5 +2559,13 @@
   "Ioleta 自适应": "Ioleta adaptive",
   "原版 AI": "Original AI",
   "AI 战前预演": "AI battle rehearsal",
-  "准备下一回合": "Ready for the next round"
+  "AI 操作显示间隔": "AI action display interval",
+  "AI 操作日志": "AI action log",
+  "AI 席位": "AI seat",
+  "商店开张": "Shop opened",
+  "购买商品": "Purchase",
+  "选择开局策略": "Choose opening strategy",
+  "使用策略主动技能": "Use strategy command",
+  "选择策略主动技能": "Choose strategy command",
+  "跳到最新操作": "Jump to latest action"
 }

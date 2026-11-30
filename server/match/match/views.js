@@ -4,6 +4,7 @@
 // coming enemies; in a boss round's prep on the player's half of the boss field).
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
+import { DEFAULT_BOT_OP_INTERVAL } from '../../../shared/roomBots.js';
 import { itemProgress, equippedItemProgress } from '../itemProgress.js';
 import { PHASE, GEO } from '../../../shared/constants.js';
 import { TEST_PUBLIC_LOG } from '../../../shared/testMode.js';
@@ -80,8 +81,10 @@ export class MatchViews {
       t: 'm.public',
       phase: this.phase,
       round: this.round,
-      ...(this.pendingRound ? { roundReady: { round: this.pendingRound.round,
-        ready: [...this.pendingRound.ready], total: this.spectators.size } } : {}),
+      ...(this.botOps ? { botOps: { round: Math.max(1, this.round),
+        interval: this.opts.botOpInterval ?? DEFAULT_BOT_OP_INTERVAL, events: this.botOps.slice() } } : {}),
+      ...(this.spectatorReady ? { roundReady: { round: this.round,
+        ready: [...this.spectatorReady], total: this.spectators.size } } : {}),
       lastRound: this.gd.lastRound,
       deadline: this.deadline,
       serverNow: this.sched.now(),
