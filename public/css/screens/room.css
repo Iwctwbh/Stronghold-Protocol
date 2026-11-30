@@ -464,6 +464,7 @@
   background: rgba(0, 0, 0, .32);
   color: var(--text-hi);
 }
+.specbar__who--empty { border-style: dashed; color: var(--text-lo); }
 .specbar__who.is-me { border-color: var(--mint-600); }
 .specbar__who.is-offline { color: var(--text-dim); }
 .specbar__who > .icon { width: .16rem; height: .16rem; }
@@ -905,18 +906,18 @@
 }
 .rs-ai-forecast { padding: .05rem .1rem; }
 .rseat__strategy {
-  position: absolute;
-  inset-inline: .08rem;
-  bottom: .47rem;
-  z-index: 3;
+  flex: none;
   flex-wrap: wrap;
-  padding: .035rem .07rem;
-  font-size: .13rem;
-  background: #17201eeb;
+  margin-top: .06rem;
+  padding: .04rem .08rem;
+  font-size: max(.13rem, 11px);
+  background: #17201e;
+  border: 1px solid #536960;
 }
 .rseat__strategy select {
   flex: 1 1 1.2rem;
   min-width: 0;
+  min-height: max(.30rem, 22px);
   color: inherit;
   background: #222c29;
   border: 1px solid #536960;
