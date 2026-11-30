@@ -1311,9 +1311,13 @@
 
 .gm__bot-ops {
   position: absolute;
+  z-index: 12;
   right: .4rem;
   bottom: 3.5rem;
-  width: min(4.3rem, 39vw);
+  width: min(4.3rem, max(230px, 39vw), calc(100% - 16px));
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
   pointer-events: auto;
   color: var(--text-hi);
   font-size: max(.15rem, 12px);
@@ -1324,11 +1328,14 @@
   border: 1px solid var(--line-2);
 }
 .gm__bot-ops-head { display: flex; align-items: center; flex-wrap: wrap; gap: .12rem; }
-.gm__bot-ops-head select { max-width: 100%; color: inherit; background: #222c29; border: 1px solid var(--line-2); font: inherit; }
+.gm__bot-ops-drag { cursor: grab; touch-action: none; user-select: none; }
+.gm__bot-ops-drag:active { cursor: grabbing; }
+.gm__bot-ops-drag span { overflow-wrap: anywhere; }
+.gm__bot-ops-grip { color: var(--mint-400); }
 .gm__bot-ops-rounds button { background: transparent; color: inherit; border: 1px solid var(--line-2); font: inherit; }
 .gm__bot-ops-rounds button[aria-pressed="true"] { border-color: var(--mint-400); }
 .gm__bot-ops-rounds button:disabled { opacity: .5; }
-.gm__bot-ops-body { max-height: min(33vh, 4rem); overflow: auto; }
+.gm__bot-ops-body { min-height: 0; max-height: min(33vh, 4rem); overflow: auto; }
 .gm__bot-ops-body p { margin: 0 0 .08rem; }
 .gm__bot-ops-body ol { margin: 0; padding: 0; list-style: none; }
 .gm__bot-ops-body .gm__bot-ops-shop { display: grid; grid-template-columns: repeat(auto-fit, minmax(4em, 1fr)); gap: .04rem; }

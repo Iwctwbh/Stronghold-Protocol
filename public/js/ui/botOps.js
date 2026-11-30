@@ -40,21 +40,58 @@ const botName = player => player.clientBot ? `${player.clientBot.name} v${player
   : player.botStrategy === 'ioleta-adaptive' ? t('Ioleta 自适应')
   : player.botStrategy && player.botStrategy !== 'legacy' ? player.botStrategy : t('原版 AI');
 
-export function BotOps({ log, gd, players, watchedId, autoOpen }) {
-  const [open, setOpen] = useState(autoOpen);
-  const [selectedSeat, setSelectedSeat] = useState(null);
+export function BotOps({ log, gd, player }) {
+  const [open, setOpen] = useState(true);
   const [played, setPlayed] = useState(0);
   const [selected, setSelected] = useState(null);
+  const [position, setPosition] = useState(/** @type {{ x: number, y: number } | null} */ (null));
+  const panel = useRef(/** @type {HTMLElement | null} */ (null));
+  const drag = useRef(/** @type {{ id: number, dx: number, dy: number } | null} */ (null));
   const body = useRef(null);
   const followTail = useRef(true);
   const { events, interval } = log;
   const history = log.history ?? (log.previous ? [log.previous] : []);
-  const seatsWithEvents = new Set([...history.flatMap(entry => entry.events), ...events].map(event => event.seat));
-  const botSeats = players.filter(p => p.isBot || p.botStrategy || seatsWithEvents.has(p.seat));
-  const player = botSeats.find(p => p.seat === selectedSeat) ?? botSeats.find(p => p.playerId === watchedId)
-    ?? botSeats.find(p => p.alive) ?? botSeats[0];
   const playerId = player?.playerId;
-  useEffect(() => setSelectedSeat(null), [watchedId]);
+  const clampPosition = (x, y) => {
+    const el = panel.current;
+    const hud = el?.parentElement;
+    if (!el || !hud) return;
+    setPosition(current => {
+      const left = Math.max(0, Math.min(x ?? current?.x ?? 0, hud.clientWidth - el.offsetWidth));
+      const top = Math.max(0, Math.min(y ?? current?.y ?? 0, hud.clientHeight - el.offsetHeight));
+      return current?.x === left && current.y === top ? current : { x: left, y: top };
+    });
+  };
+  const positioned = position !== null;
+  useLayoutEffect(() => {
+    const el = panel.current, hud = el?.parentElement;
+    if (!el || !hud || !positioned) return undefined;
+    const observer = new ResizeObserver(() => clampPosition(null, null));
+    observer.observe(el);
+    observer.observe(hud);
+    return () => observer.disconnect();
+  }, [playerId, positioned]);
+  const beginDrag = event => {
+    if (event.button !== 0 || drag.current || event.target.closest('button')) return;
+    const rect = panel.current?.getBoundingClientRect();
+    if (!rect) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { id: event.pointerId, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+  };
+  const moveDrag = event => {
+    const pointer = drag.current, hud = panel.current?.parentElement;
+    if (!hud || pointer?.id !== event.pointerId) return;
+    const rect = hud.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    clampPosition(
+      (event.clientX - rect.left - pointer.dx) * hud.clientWidth / rect.width,
+      (event.clientY - rect.top - pointer.dy) * hud.clientHeight / rect.height,
+    );
+  };
+  const finishDrag = event => {
+    if (drag.current?.id === event.pointerId) drag.current = null;
+  };
   const last = events.at(-1)?.n ?? 0;
   const next = interval > 0 ? events.find(e => e.n > played)?.n : null;
   useEffect(() => {
@@ -72,7 +109,11 @@ export function BotOps({ log, gd, players, watchedId, autoOpen }) {
   const index = rounds.indexOf(round);
   const historical = !!archived;
   const select = (target) => setSelected(target === log.round ? null : { playerId, round: target });
-  useEffect(() => setSelected(null), [playerId]);
+  useEffect(() => {
+    drag.current = null;
+    setSelected(null);
+    setOpen(true);
+  }, [playerId]);
   const rows = player ? (archived ? botOpRows(archived.events, player.seat, Infinity)
     : botOpRows(events, player.seat, interval === 0 ? Infinity : played)) : [];
   const newest = rows.at(-1)?.event.n;
@@ -83,16 +124,16 @@ export function BotOps({ log, gd, players, watchedId, autoOpen }) {
   useLayoutEffect(() => {
     if (followTail.current && body.current) body.current.scrollTop = body.current.scrollHeight;
   }, [newest]);
-  const band = player?.bandId ? gd.band(player.bandId)?.name : null;
+  if (!player) return null;
+  const band = player.bandId ? gd.band(player.bandId)?.name : null;
+  const style = position ? { left: `${position.x}px`, top: `${position.y}px`, right: 'auto', bottom: 'auto' } : undefined;
   return html`
-    <aside class="gm__bot-ops" aria-label=${t('AI 操作日志')} data-testid="bot-ops" data-seat=${player?.seat}>
-      <header class="gm__bot-ops-head">
+    <aside class="gm__bot-ops" ref=${panel} style=${style} aria-label=${t('AI 操作日志')} data-testid="bot-ops" data-seat=${player.seat}>
+      <header class="gm__bot-ops-head gm__bot-ops-drag" onPointerDown=${beginDrag} onPointerMove=${moveDrag}
+        onPointerUp=${finishDrag} onPointerCancel=${finishDrag} onLostPointerCapture=${finishDrag}>
+        <span class="gm__bot-ops-grip" aria-hidden="true">⠿</span>
         <${Button} size="sm" variant="secondary" onClick=${() => setOpen(!open)} aria-expanded=${open}>${t('AI 操作日志')}<//>
-        ${open && player ? html`<select aria-label=${t('AI 策略')} value=${String(player.seat)}
-          onChange=${e => setSelectedSeat(Number(e.currentTarget.value))}>
-          ${botSeats.map(p => html`<option key=${p.seat} value=${p.seat}>${p.name} · ${botName(p)}</option>`)}
-        </select>` : null}
-        ${!open && player ? html`<span>${botName(player)}</span>` : null}
+        <span>${player.name} · ${botName(player)}</span>
       </header>
       ${open ? html`<div class="gm__bot-ops-head gm__bot-ops-rounds">
         <button type="button" disabled=${index <= 0} onClick=${() => select(rounds[index - 1])}>${t('上一回合')}</button>
