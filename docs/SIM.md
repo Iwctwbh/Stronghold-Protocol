@@ -904,6 +904,9 @@ HP left is refused (attack.js `hasHp`: a lethal hit's `damaged` hook runs before
 
 ## 4. Damage & heal pipeline
 
+Haruka's S2 resolves the splash for a heal before processing another splash of the same operator. Lifesteal generated while
+that splash resolves still restores HP ([ASSUMED], see [the 0.4.0 history](history/0.4.0.md#遥二技能与装备吸血的循环触发-assumed)).
+
 Use the object-request operations on `battle`; public helper imports come from `attack.js`.
 [Short examples](../server/sim/AGENTS.md) and [request types](../types/attack.js) describe the author-facing API.
 

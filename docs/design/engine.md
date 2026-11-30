@@ -406,6 +406,8 @@ script descriptors. SDK-owned results are frozen copies; live Battle/Unit object
 ### Settlement consumers and evidence
 
 The damage pipeline and event contracts are specified in [SIM §4](../SIM.md#4-damage--heal-pipeline).
+
+[ASSUMED] 遥的「幽隙栖萤」处理一次治疗的溅射期间，溅射伤害触发的吸血仍然结算。该次吸血不再发起同一个技能的嵌套溅射。
 Injury effects follow priority then acquisition order; cancellation stops later defensive resource consumption
 while eligible observers retain their position. Fixed reduction applies at its injury position, after source
 scaling. Special HP changes the final HP delta, not barrier consumption or damage-based riders.

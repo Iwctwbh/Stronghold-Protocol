@@ -57,6 +57,23 @@ function fresh(h, u) {
 const bubbled = (h) => h.b.allyUnits.filter((a) => a.findBuff(BUBBLE)).map((a) => a.uid).sort();
 const heals = (h, u, from = 0) => h.hooksOf('heal').slice(from).filter((x) => x.source === u && !x.opts?.regen);
 
+test('Haruka S2 resolves a heal once even when splash damage triggers lifesteal', () => {
+  const { h, u } = field({ skill: 1 });
+  const enemy = h.spawn('enemy_dummy', { pos: [10, 6] });
+  assert.ok(u.skill.activate('test', { free: true }));
+  u.hp /= 2;
+  let lifesteals = 0;
+  h.b.on('damaged', (event) => {
+    if (event.source !== u || event.target !== enemy || !(event.amount > 0)) return;
+    lifesteals++;
+    h.b.heal(u, u, event.amount * 0.25, { self: true });
+  });
+  h.b.heal(u, u, 100);
+  assert.equal(lifesteals, 1);
+  assert.ok(u.hp > u.s.maxHp / 2 + 100);
+  done(h);
+});
+
 test('遥 in every 自选 form: her kit (all three skills authored), the form\'s stats + module attributes, y-6, 护佑者 (ranged arts, hits air, blocks 1; BLS-Y 2 targets), S1 / S2 DEFAULT, S3 ACTIVE_RANGE on its y-8, ground-targetable, 空构 bond, no 特质', () => {
   assert.equal(OPERATOR_KITS[ID], KITS[ID]);
   for (const f of FORMS_ALL) {
