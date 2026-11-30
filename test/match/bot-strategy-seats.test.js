@@ -248,7 +248,13 @@ test('client AI sends observations only to its operator and cannot replay or cro
   const decisions = () => h.sent.filter(([, frame]) => frame.t === 'm.aiDecision');
   h.start();
   assert.ok(h.run(() => decisions().length > 0));
-  const [recipient, begin] = decisions()[0];
+  const [recipient, first] = decisions()[0];
+  if (first.observation.context.kind === 'briefing') {
+    assert.equal(m.handle('host', { t: 'g.aiAction', seat: 0, id: first.observation.id,
+      action: { t: 'g.bondGroup', idx: 0, setupRevision: first.observation.public.setupRevision } }).ok, true);
+    assert.ok(h.run(() => decisions().some(([, frame]) => frame.observation.context.kind === 'band')));
+  }
+  const begin = decisions().find(([, frame]) => frame.observation.context.kind === 'band')[1];
   assert.equal(recipient, 'host');
   assert.equal(begin.seat, 0);
   assert.equal(begin.observation.own.seat, 0);
@@ -263,7 +269,12 @@ test('client AI sends observations only to its operator and cannot replay or cro
   assert.equal(send('host', begin, null).error, 'BAD_TARGET');
   assert.equal(send('host', retry, { t: 'g.band', bandId: retry.observation.context.bands[0] }).ok, true);
   assert.ok(m.botOps.some(event => event.seat === 0 && event.kind === 'band' && event.clientStrategy === plugin.id));
-  assert.ok(h.run(() => decisions().some(([, frame]) => frame.observation.context.kind === 'prep')));
+  assert.ok(h.run(() => decisions().some(([, frame]) => ['recruit', 'prep'].includes(frame.observation.context.kind))));
+  const next = decisions().at(-1)[1];
+  if (next.observation.context.kind === 'recruit') {
+    assert.equal(send('host', next, { t: 'g.diyBring', slots: [] }).ok, true);
+    assert.ok(h.run(() => decisions().some(([, frame]) => frame.observation.context.kind === 'prep')));
+  }
   const prep = decisions().at(-1)[1];
   assert.equal(prep.observation.context.kind, 'prep');
   m.onDisconnect('host');

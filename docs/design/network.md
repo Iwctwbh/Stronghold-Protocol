@@ -534,4 +534,4 @@ The room broadcasts the explicit preferences in room.state and sends them to the
 
 ### 客户端 AI 委托 [ASSUMED]
 
-四 AI 观战房可明确委托观战席。服务器只发可见观察，并验证席位、一次性请求与正常玩家操作。到期、掉线或主动交回时内置 AI 接手。见[客户端 AI 框架](../CLIENT-AI.md)。
+四 AI 观战房可明确委托观战席。服务器只发可见观察，包括简报、自编、公开侦察、本席整备和已结算结果，并验证席位、一次性请求与正常玩家操作。到期、掉线或主动交回时内置 AI 接手。见[客户端 AI 框架](../CLIENT-AI.md)。

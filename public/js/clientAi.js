@@ -1,8 +1,10 @@
 import { DEFAULT_VERSION } from '../../shared/versions.js';
+import { CLIENT_AI_LIMITS } from '../../shared/plugins/sandbox.js';
+import { data as gameData, loadData } from './data.js';
 
 const WORKER = new URL('./clientAiWorker.js', import.meta.url);
-const filesLimit = 32;
-const bytesLimit = 512 * 1024;
+const publishedTables = ['backups', 'bands', 'bonds', 'bosses', 'chess', 'choices', 'config', 'effects', 'enemies',
+  'factions', 'garrisons', 'items', 'stages', 'tokens', 'waves'];
 const packages = new Map();
 
 function worker() { return new Worker(WORKER, { type: 'module' }); }
@@ -16,7 +18,7 @@ function validateSources(sources) {
       if (result) resolve(null);
       else reject(new Error('invalid-client-ai'));
     };
-    const timer = setTimeout(() => finish(false), 3000);
+    const timer = setTimeout(() => finish(false), 8000);
     instance.onmessage = ({ data }) => finish(data.ready);
     instance.onerror = () => finish(false);
     instance.postMessage({ sources });
@@ -33,11 +35,11 @@ export async function importClientAi(picked, gameVersion = DEFAULT_VERSION) {
     const name = parts.slice(1).join('/');
     if (name !== 'bot.json' && !name.endsWith('.js')) continue;
     if (!/^[A-Za-z0-9_-]+(?:[./][A-Za-z0-9_-]+)*\.(?:js|json)$/.test(name)
-      || name.length > 160 || Object.hasOwn(sources, name) || Object.keys(sources).length >= filesLimit && name !== 'bot.json') {
+      || name.length > 160 || Object.hasOwn(sources, name) || Object.keys(sources).length >= CLIENT_AI_LIMITS.files && name !== 'bot.json') {
       throw new Error('invalid-client-ai');
     }
     bytes += file.size;
-    if (bytes > bytesLimit || name === 'bot.json' && file.size > 8192) throw new Error('invalid-client-ai');
+    if (bytes > CLIENT_AI_LIMITS.bytes || name === 'bot.json' && file.size > 8192) throw new Error('invalid-client-ai');
     const source = await file.text();
     if (name === 'bot.json') manifest = JSON.parse(source);
     else sources[name] = source;
@@ -49,9 +51,18 @@ export async function importClientAi(picked, gameVersion = DEFAULT_VERSION) {
   const payload = JSON.stringify(Object.keys(sources).sort().map(name => [name, sources[name]]));
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
   const build = [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, '0')).join('');
+  const wantsRules = manifest.gameData === true;
+  let rules = null;
+  if (wantsRules) {
+    await loadData(...publishedTables);
+    rules = Object.fromEntries(publishedTables.map(name => [name, gameData.getRaw(name)]));
+    if ((rules.config?.version?.id ?? DEFAULT_VERSION) !== gameVersion || publishedTables.some(name => !rules[name])) {
+      throw new Error('invalid-client-ai-data');
+    }
+  }
   await validateSources(sources);
   packages.clear();
-  packages.set(build, sources);
+  packages.set(build, { sources, rules });
   return { id: manifest.id, name: manifest.name.trim(), version: manifest.version, gameVersion, build };
 }
 
@@ -73,39 +84,49 @@ export function installClientAi(net) {
   }
 
   net.on('m.aiDecision', ({ seat, window, build, observation }) => {
-    const sources = packages.get(build);
-    if (!sources) { answer(seat, observation.id, null); return; }
+    const plugin = packages.get(build);
+    if (!plugin) { answer(seat, observation.id, null); return; }
     let job = jobs.get(seat);
-    if (job?.window === window) {
+    if (job?.build === build) {
       job.id = observation.id;
-      job.instance.postMessage({ observation });
+      job.window = window;
+      job.observation = observation;
+      if (job.ready) job.instance.postMessage({ observation });
       return;
     }
     stop(seat);
     try {
       const instance = worker();
-      job = { instance, id: observation.id, window };
+      job = { instance, id: observation.id, window, build, observation, ready: false };
       jobs.set(seat, job);
       const fail = () => {
         if (jobs.get(seat) !== job) return;
-        stop(seat, window);
-        answer(seat, job.id, null);
+        stop(seat, job.window);
+        if (job.id) answer(seat, job.id, null);
       };
       instance.onerror = fail;
       instance.onmessage = ({ data }) => {
         if (jobs.get(seat) !== job) return;
         if (data.error) fail();
-        else if (data.ready) instance.postMessage({ observation });
+        else if (data.ready) {
+          job.ready = true;
+          if (job.observation) instance.postMessage({ observation: job.observation });
+        }
         else if (data.id === job.id) answer(seat, data.id, data.action);
       };
-      instance.postMessage({ sources });
+      instance.postMessage(plugin);
     } catch {
       stop(seat);
       answer(seat, observation.id, null);
     }
   });
 
-  net.on('m.aiDecisionEnd', ({ seat, window }) => stop(seat, window));
+  net.on('m.aiDecisionEnd', ({ seat, window, reason }) => {
+    const job = jobs.get(seat);
+    if (job?.window !== window) return;
+    if (reason) stop(seat, window);
+    else { job.id = null; job.observation = null; }
+  });
   const stopAll = () => { for (const seat of jobs.keys()) stop(seat); };
   net.on('m.result', stopAll);
   net.on('room.closed', stopAll);

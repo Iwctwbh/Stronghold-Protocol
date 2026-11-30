@@ -1433,4 +1433,4 @@ owns host migration and disposes the room when its last spectator leaves.
 
 「同盟设置」包含 AI 战前预演开关和 AI 操作显示间隔（0、100、250、500 毫秒，默认 100）。观战画面的悬浮日志可切换席位，查看开局策略、商店开张与刷新、采购、升本和策略主动技能。该间隔仅控制界面播放速度。
 
-客户端 AI 委托的观察、操作与掉线回退见[客户端 AI 框架](CLIENT-AI.md)。
+客户端 AI 委托的简报、自编、公开侦察、预演开关、操作与掉线回退见[客户端 AI 框架](CLIENT-AI.md)。

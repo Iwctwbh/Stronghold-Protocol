@@ -6,6 +6,8 @@ import { DEFAULT_VERSION } from '../../shared/versions.js';
 const AI_BOT_API = 'sp-aibot/1';
 const OK = Object.freeze({ ok: true });
 const actions = {
+  briefing: ['g.bondGroup'],
+  recruit: ['g.diyBring'],
   band: ['g.band', 'g.bandSkip', 'g.bandFocus'],
   card: ['g.choice'],
   offer: ['g.offer', 'g.offerRefresh'],
@@ -14,8 +16,8 @@ const actions = {
 };
 const publicKeys = ['phase', 'round', 'modeId', 'difficulty', 'stageId', 'factions', 'disabledBonds', 'drawnDisabledBonds',
   'bannedChess', 'bondDraw', 'bossId', 'bossRound', 'hiddenRound', 'bossPairs', 'players', 'draft', 'sp',
-  'teamLp', 'offers', 'uniteResult'];
-const ownKeys = ['playerId', 'seat', 'lp', 'funds', 'bandId', 'command', 'commandDraft', 'canReady', 'personalChoice', 'shop',
+  'teamLp', 'offers', 'uniteResult', 'setupRevision', 'bondChoice', 'diyCheck', 'lastRound'];
+const ownKeys = ['playerId', 'seat', 'lp', 'ready', 'funds', 'bandId', 'command', 'commandDraft', 'canReady', 'personalChoice', 'shop',
   'hand', 'temp', 'stashCount', 'board', 'prepMapChars', 'deployCap', 'deployCount', 'bonds', 'effects', 'nextEnemies',
   'loadout', 'ops', 'standIns', 'diy', 'diyBanned', 'diyBring', 'bossMate', 'stats'];
 const select = (view, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(view, key)).map(key => [key, view[key]]));
@@ -30,11 +32,17 @@ export function aiBotObservation(match, player, job, id, budgetMs, feedback, bat
     state.offers = wire.offers.map(offer => ({ ...offer, seats: offer.seats.filter(seat => seat.playerId === player.playerId) }));
   }
   const context = {
-    kind, gameVersion: match.gd.config.version?.id ?? DEFAULT_VERSION, actions: actions[kind], remaining, budgetMs,
-    forecastEnabled: false,
+    kind, window: job.window, gameVersion: match.gd.config.version?.id ?? DEFAULT_VERSION, actions: actions[kind], remaining, budgetMs,
+    forecastEnabled: match.botForecastEnabled !== false,
   };
   if (kind === 'band') context.bands = match.gd.bandIds().filter(band => !match.bandTaken(band, player.playerId));
-  if (kind === 'prep') {
+  if (kind === 'recruit') own.diyBanned = match._diyBannedSlots(player);
+  if (kind === 'prep' || kind === 'card') {
+    own.side = match.deployFieldOf(player);
+    own.scouted = match.alivePlayers().filter(seat => seat !== player).map(seat => {
+      const { units, side, nextEnemies } = match.prepFieldMeta(seat);
+      return { playerId: seat.playerId, units: units.filter(unit => unit.ownerId === seat.playerId), side, nextEnemies };
+    });
     own.deployTiles = Array.from(player.deployMap(), ([tile, type]) => {
       const [row, col] = tile.split(',').map(Number);
       return { row, col, type };
@@ -67,6 +75,8 @@ export class ClientAi {
     if (hook !== 'onBattleResult' || !this.assignments.has(player.seat) || !event.result) return;
     const r = event.result;
     this.lastBattles.set(player.seat, { round: this.match.round, killed: r.killed, total: r.total, lpLoss: event.lpLoss,
+      leaked: (r.leaked ?? []).map(enemy => ({ enemyKey: enemy.enemyKey, counted: enemy.counted, fly: enemy.fly, lpr: enemy.lpr })),
+      perfect: r.perfect, cleared: r.reason === 'cleared', time: r.time,
       units: (r.unitStats || []).filter(unit => unit.kind === 'op').map(unit => ({
         uid: unit.uid, id: unit.defId, dmg: unit.dmg, heal: unit.heal, taken: unit.taken, kills: unit.kills,
       })) });
@@ -84,7 +94,7 @@ export class ClientAi {
     }
     const now = m.sched.now();
     const until = decision.deadline ?? m.deadline;
-    const budget = Math.floor(Math.min(5000, until > 0 ? (until - now) / 2 : Infinity));
+    const budget = Math.floor(Math.min(decision.kind === 'prep' ? 12000 : 5000, until > 0 ? (until - now) / 2 : Infinity));
     if (budget <= 0) return false;
     const job = { player, decision, assignment, kind: decision.kind, plugin: assignment.plugin,
       remaining: 64, deadline: now + budget, window: randomUUID() };
@@ -135,7 +145,7 @@ export class ClientAi {
     const m = this.match;
     this.pending.delete(job.player.seat);
     m.cancel(job.timer);
-    m.sendTo(job.assignment.playerId, { t: 'm.aiDecisionEnd', seat: job.player.seat, window: job.window });
+    m.sendTo(job.assignment.playerId, { t: 'm.aiDecisionEnd', seat: job.player.seat, window: job.window, ...(reason && { reason }) });
     if (reason && this.active(job)) {
       m.logBotOperation(job.player, 'clientFallback', { reason, strategy: job.plugin.id, build: job.plugin.build });
       job.decision.fallback();
