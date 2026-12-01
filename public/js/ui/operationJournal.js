@@ -69,6 +69,16 @@ function entryName(entry) {
   return [entry?.item || entry?.kind === 'item' ? 'items' : 'chess', 'bands', 'effects'].map(key => data.lookup(key, id)?.name).find(Boolean) || entry?.name || id || '';
 }
 
+function commandTargetLabel(target) {
+  if (target.kind === 'tile') return '(' + target.row + ', ' + target.col + ')';
+  if (target.kind === 'shop') {
+    const slot = t('商店') + ' #' + (target.slot + 1);
+    const name = entryName({ ...target, kind: target.offerKind });
+    return name ? slot + ' · ' + name : slot;
+  }
+  return entryName(target) || t('干员') + ' #' + target.uid;
+}
+
 export function AiJournalPanel({ bot, journal }) {
   const [selected, setRound] = useState(null);
   const [visible, setVisible] = useState(null);
@@ -142,7 +152,7 @@ export function AiJournalPanel({ bot, journal }) {
       <b>R${page.round}</b><button type="button" disabled=${index >= all.length - 1} onClick=${() => setRound(index + 1 === all.length - 1 ? null : all[index + 1].round)}>${t('下一回合')}</button>
       ${selected === null ? null : html`<button type="button" class="gm-journal-current" onClick=${() => setRound(null)}>${t('当前回合')}</button>`}</nav>
     <ol>${entries.filter(e => !paced || e.n <= cursor).map(e => html`<li key=${e.n}>
-      <span>${eventLabel(e)} ${e.kind === 'clientFallback' && fallbackReason[e.reason] ? t(fallbackReason[e.reason]) : entryName(e)}${e.targetId && e.outcome !== 'merged' ? ' → ' + (e.targetName || data.lookup('chess', e.targetId)?.name || e.targetId) : ''} ${e.level ? 'Lv.' + e.level : ''} ${e.price != null && !(e.kind === 'shop' && e.funds != null) ? e.price + ' ' + t('资金') : ''} ${e.to?.area === 'board' ? '(' + e.to.row + ', ' + e.to.col + ') ' + (e.dir || e.to.dir || '') : ''}</span>
+      <span>${eventLabel(e)} ${e.kind === 'clientFallback' && fallbackReason[e.reason] ? t(fallbackReason[e.reason]) : entryName(e)}${e.commandTarget ? ' → ' + commandTargetLabel(e.commandTarget) : ''}${e.targetId && e.outcome !== 'merged' ? ' → ' + (e.targetName || data.lookup('chess', e.targetId)?.name || e.targetId) : ''} ${e.level ? 'Lv.' + e.level : ''} ${e.price != null && !(e.kind === 'shop' && e.funds != null) ? e.price + ' ' + t('资金') : ''} ${e.to?.area === 'board' ? '(' + e.to.row + ', ' + e.to.col + ') ' + (e.dir || e.to.dir || '') : ''}</span>
       ${e.coin != null ? html`<span> · ${t('赏金 {coin}', { coin: e.coin })}</span>` : null}
       ${e.gain != null ? html`<span> +${e.gain} ${t('资金')}</span>` : null}
       ${e.funds != null ? html`<span> · ${e.kind === 'shop' ? t('目前资金') : t('剩余资金')} ${e.funds}</span>` : null}
