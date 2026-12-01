@@ -18,12 +18,17 @@ import { botPickDiy, checkDiyBring, defaultDiyBring } from '../../../shared/diyB
 export class MatchPhases {
   enterInfoCheck() {
     this.phase = PHASE.INFO_CHECK;
-    for (const ps of this.order) if (ps.botControlled) {
-      this.pickBotBondGroup(ps);
-      ps.infoReady = true;
-    }
+    const bots = this.order.filter(ps => ps.botControlled);
+    for (const ps of bots) ps.infoReady = true;
     // solo: no time limit (the player confirms); co-op: the official 25 s guard
-    this.setDeadline(this.soloUntimed ? 0 : this.gd.timer('infoCheck'), () => this.enterBandDraft());
+    this.setDecisionDeadline(this.soloUntimed ? 0 : this.gd.timer('infoCheck'), () => this.enterBandDraft());
+    const first = bots[0];
+    if (first && this.bondChoice?.picked === null) {
+      const pending = () => this.phase === PHASE.INFO_CHECK && this.bondChoice?.picked === null;
+      const proposal = { kind: 'briefing', valid: pending, complete: () => !pending(),
+        fallback: () => { this.pickBotBondGroup(first); this.maybeEndInfo(); } };
+      if (!bots.some(ps => this.browserBots?.start(ps, proposal))) this.pickBotBondGroup(first);
+    }
     this.markPublic();
     for (const ps of this.order) this.markPrivate(ps);
     this.flush(true);
@@ -48,6 +53,7 @@ export class MatchPhases {
     this.bannedChess = banned;
     this.pool = pool;
     this.bondChoice.picked = idx;
+    if (this.browserBots) this.later(0, () => this.maybeEndInfo());
     for (const [i, p] of this.order.entries()) {
       p.diyStock = stocks[i].stock;
       p.diyBanned = stocks[i].banned;
@@ -59,6 +65,7 @@ export class MatchPhases {
 
   maybeEndInfo() {
     if (this.phase !== PHASE.INFO_CHECK || this.setupVote || this._infoAdvanceTimer) return;
+    if (this.bondChoice?.picked === null && [...(this.browserBots?.windows.values() ?? [])].some(w => w.decision.kind === 'briefing')) return;
     if (this.order.every((p) => p.isBot || p.left || p.infoReady)) {
       this.setDeadline(0);
       this._infoAdvanceTimer = this.later(0, () => {
@@ -119,8 +126,8 @@ export class MatchPhases {
     return d.order[d.idx] ?? null;
   }
 
-  /** Real ms of one strategy-draft turn (BAND_TURN_SECONDS × timerScale). */
-  bandTurnMs() { return this.scaled(BAND_TURN_SECONDS * 1000); }
+  /** Real ms of the current seat's strategy-draft turn. */
+  bandTurnMs() { return this.scaled(this.decisionSeconds(BAND_TURN_SECONDS, this.players.get(this.draftTurn())) * 1000); }
 
   startDraftTurn() {
     const d = this.draft;
@@ -173,9 +180,9 @@ export class MatchPhases {
         if (this.bandTaken(id, ps.playerId)) id = this.gd.bandIds().find((b) => !this.bandTaken(b, ps.playerId)) || id;
         this._applyBand(ps, id, { dedupe: true });
       };
-      if (bot.decide?.(this, ps, { kind: 'band',
+      if (this.delegateBotTurn(ps, { kind: 'band',
         valid: () => this.phase === PHASE.BAND_DRAFT && token === this._turnToken,
-        complete: () => token !== this._turnToken || !!this.draft?.picks[ps.playerId], fallback })) return;
+        complete: () => token !== this._turnToken || !!this.draft?.picks[ps.playerId], fallback }, bot)) return;
       fallback();
     });
   }
@@ -250,6 +257,7 @@ export class MatchPhases {
     if (dedupe && this.bandTaken(id, ps.playerId)) id = this.gd.bandIds().find((b) => !this.bandTaken(b, ps.playerId)) || id;
     d.picks[ps.playerId] = id;
     ps.bandId = id;
+    this.journal.effect(ps, { kind: 'band', id });
     // the strategy's starting LP is a living seat's: one gone before its pick (its turn is the AI's) keeps the 0 it left
     // with (_quit), in m.public and the result as well (§37.65)
     if (ps.alive) ps.lp = this.gd.startLp(id);
@@ -358,10 +366,13 @@ export class MatchPhases {
   enterCustomCheck() {
     if (!this.gd.diyBringLimits) { this.enterBattleCheck(); return; }
     this.phase = PHASE.CUSTOM_CHECK;
+    this.setDecisionDeadline(this.soloUntimed ? 0 : this.gd.customCheckSeconds(), () => this.finishCustomCheck(true));
     for (const ps of this.order) {
-      if (ps.botControlled) this._applyDiyBring(ps, this._diyChoice(ps));
+      if (!ps.botControlled) continue;
+      const fallback = () => { this._applyDiyBring(ps, this._diyChoice(ps)); this.maybeEndCustom(); };
+      if (!this.browserBots?.start(ps, { kind: 'recruit', valid: () => this.phase === PHASE.CUSTOM_CHECK && ps.diyBring == null,
+        complete: () => ps.diyBring != null, fallback })) this._applyDiyBring(ps, this._diyChoice(ps));
     }
-    this.setDeadline(this.soloUntimed ? 0 : this.gd.customCheckSeconds(), () => this.finishCustomCheck(true));
     this.markPublic();
     for (const ps of this.order) this.markPrivate(ps);
     this.flush(true);

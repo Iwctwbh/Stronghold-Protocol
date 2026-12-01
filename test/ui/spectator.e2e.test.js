@@ -94,19 +94,20 @@ describe('spectator seats (community report #26, real server)', { skip: !ENABLED
       // 休整期: the first player's board by itself, read-only; no shop / ready / 交流
       await spec.waitFor((s) => s.phase === 'PREP', 'spectator in prep', 30000);
       await spec.page.waitForSelector('.gm__watching', { timeout: 10000 });
-      await spec.page.waitForSelector('.gm__dead--spectator', { timeout: 10000 });
       const prep = await spec.page.evaluate(() => ({
         watching: document.querySelector('.gm__watching')?.textContent || '',
         back: [...document.querySelectorAll('.gm__watching button')].length,
-        pill: document.querySelector('.gm__dead')?.textContent || '',
+        statusCount: document.querySelectorAll('.gm__watching, .gm__dead--spectator').length,
+        spectatorHint: document.querySelector('.gm__watching')?.title || '',
         shop: !!document.querySelector('.shopbar, .shopbar-tab'),
         ready: !!document.querySelector('.readybtn'),
         emote: !!document.querySelector('.ewheel'),
       }));
       assert.match(prep.watching, /凯尔希/, 'the host\'s board is shown');
       assert.equal(prep.back, 0, 'no 返回自己 — a spectator has no board');
-      assert.match(prep.pill, /观战中/);
-      assert.doesNotMatch(prep.pill, /淘汰/);
+      assert.equal(prep.statusCount, 1);
+      assert.match(prep.spectatorHint, /观战中/);
+      assert.doesNotMatch(prep.watching, /淘汰/);
       assert.deepEqual([prep.shop, prep.ready, prep.emote], [false, false, false]);
       const sp1 = await specState(spec);
       assert.deepEqual([sp1.spectating, sp1.priv], [true, false]);

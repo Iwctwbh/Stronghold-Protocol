@@ -55,6 +55,7 @@ export class MatchSettle {
       let coins = Math.max(0, Math.trunc(Number(r.coins) || 0));
       const up = uniteResult && uniteResult.perPlayer && uniteResult.perPlayer[ps.playerId];
       if (up) {
+        this.journal.combat(ps, 'unite', uniteResult, up);
         coins += Math.max(0, Math.trunc(Number(up.coins) || 0));
         ps.stats.dmgDealt += Number(up.damageDealt) || 0;
         ps.stats.kills += Number(up.killed) || 0;
@@ -152,7 +153,9 @@ export class MatchSettle {
     if (this.ended || this.disposed) return;
     this.offersDispose();
     this.ended = true;
+    this.journal.endedAt = new Date(this.sched.now()).toISOString();
     this.externalAI?.close();
+    this.browserBots?.close();
     if (this.runner) { try { this.runner.stop(); } catch { /* ignore */ } this.runner = null; }
     this._stopClientCombat();
     this.cancel(this._phaseTimer);
@@ -175,12 +178,15 @@ export class MatchSettle {
       result.testActions = this.testActions;
       if (this.testReplayable === false) result.testReplayable = false;
     }
+    result.botOpsExport = this.journal.snapshot();
+    try { this.opts.publishJournal?.(result.botOpsExport); } catch (e) { this.reportError('archive journal', e); }
     this.lastResultMsg = result;
     this.markPublic();
     try { this.flush(true); } catch (e) { this.reportError('flush', e); }
     // every human still here gets the settlement — the spectator seats the same public rows (none of them their own)
     for (const ps of this._viewers()) this.sendTo(ps.playerId, { ...result, playerId: ps.playerId });
-    const { t, ...summary } = result;
+    const { t, botOpsExport, ...summary } = result;
+    void botOpsExport;
     void t;
     summary.errors = this.errorCount;
     try { this.onEndFn(summary); } catch (e) { this.reportError('onEnd', e); }

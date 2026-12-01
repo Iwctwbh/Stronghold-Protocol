@@ -175,9 +175,11 @@ export function useCommand(ps, effectId, target, ctx) {
     if (['skill_cost_round_grow_reset_on_use', 'skill_cost_reduce_on_buy_bond'].includes(b.key)) state.currentCost = s.cost;
     if (b.key === 'skill_cost_grow_per_use') state.currentCost += paramsOf(b).count;
   }
+  const event = ps.m.journal?.effect(ps, { kind: 'command', id: effectId, price: cost });
   plan.apply();
   ps._afterSpend(cost, 'command');
   ps.recompute();
+  if (event) event.funds = ps.funds;
   return OK;
 }
 
@@ -208,6 +210,7 @@ export function pickCommandDraft(ps, id, idx) {
   activate(ps, skill);
   ps.command.swapped = true;
   ps.commandDrafts.shift();
+  ps.m.journal?.effect(ps, { kind: 'commandPick', id: skill.effectId, level: ps.shop.level });
   syncCommand(ps);
   ps.dirty();
   return OK;

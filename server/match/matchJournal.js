@@ -1,0 +1,148 @@
+import { APP_VERSION } from '../../shared/constants.js';
+import { C2S } from '../../shared/protocol.js';
+import { DEFAULT_LOG_INTERVAL } from '../../shared/roomAi.js';
+import { DEFAULT_VERSION } from '../../shared/versions.js';
+
+const recorded = new Set('g.bondGroup g.infoReady g.rerollVote g.band g.bandSkip g.diyBring g.buy g.sell g.move g.refresh g.freeze g.levelUp g.equip g.unequip g.art g.destroy g.reward g.choice g.command g.commandChoice g.offer g.offerRefresh g.ready g.autoplay g.pause g.spectatorReady'.split(' '));
+const maxEvents = 512;
+const maxRounds = 64;
+const humanSeatEvents = new WeakSet();
+
+function omitPrivateShop({ funds, slots, ...event }) {
+  void funds;
+  void slots;
+  return event;
+}
+
+function exportEvent(event) {
+  if (!humanSeatEvents.has(event)) return event;
+  // Effects may gain a final balance after effect(), e.g. a command that awards funds.
+  return { ...omitPrivateShop(event), ...(event.effects && { effects: event.effects.map(omitPrivateShop) }) };
+}
+
+function input(msg) {
+  const action = { t: msg.t };
+  for (const key of Object.keys(C2S[msg.t])) {
+    if (key === '$optional' || !Object.hasOwn(msg, key)) continue;
+    const val = msg[key];
+    if (key === 'to') {
+      if (val && typeof val === 'object') action.to = val.area === 'board' ? { area: val.area, row: val.row, col: val.col, ...(val.dir && { dir: val.dir }) } : { area: val.area, idx: val.idx };
+    } else if (key === 'target') {
+      action.target = Object.fromEntries(['uid', 'slot', 'row', 'col'].filter(k => Number.isInteger(val?.[k])).map(k => [k, val[k]]));
+    } else action[key] = Array.isArray(val) ? [...val] : val;
+  }
+  return action;
+}
+
+export class MatchJournal {
+  constructor(match, interval) {
+    this.match = match;
+    this.startedAt = new Date(match.startedAt).toISOString();
+    this.endedAt = null;
+    this.interval = interval ?? DEFAULT_LOG_INTERVAL;
+    this.seq = 0;
+    this.dropped = 0;
+    this.active = null;
+    this.rounds = new Map();
+    this.previews = new Map();
+  }
+
+  observe(ps, meta, msg, handler) {
+    if (!meta || !recorded.has(msg.t)) return handler();
+    const operation = { ps, meta, action: input(msg), phase: this.match.phase, round: this.match.round,
+      time: this.match.sched.now(), effects: [] };
+    const previous = this.active;
+    this.active = operation;
+    let result;
+    try { result = handler(); } finally { this.active = previous; }
+    if (!result?.error) {
+      const [first, ...extra] = operation.effects;
+      const human = meta.actor === 'human';
+      const details = human ? { kind: msg.t, ...(operation.effects.length && { effects: operation.effects }) } : { kind: msg.t, ...first };
+      const main = this.record(ps, { ...details, ...meta, action: operation.action }, operation);
+      if (!human) for (const effect of extra) this.record(ps, { ...effect, ...meta, derivedFrom: main.n }, operation);
+    }
+    return result;
+  }
+
+  effect(ps, details, fallbackActor = null) {
+    if (!ps.isBot) {
+      const { slots, ...allowed } = details;
+      void slots;
+      details = allowed;
+    }
+    if (this.active?.ps === ps) {
+      this.active.effects.push(details);
+      return details;
+    }
+    const actor = ps.botControlled ? 'builtin-ai' : fallbackActor;
+    return actor ? this.record(ps, { ...details, actor }) : undefined;
+  }
+
+  record(ps, details, at = this.match) {
+    const round = Math.max(1, at.round);
+    const events = this.rounds.get(round) ?? [];
+    const event = { n: ++this.seq, seat: ps.seat ?? null, playerId: ps.playerId,
+      phase: at.phase, round: at.round, at: new Date(at.time ?? this.match.sched.now()).toISOString(), ...details };
+    if (!ps.isBot) humanSeatEvents.add(event);
+    events.push(event);
+    this.rounds.set(round, events);
+    if (events.length > maxEvents) { events.shift(); this.dropped += 1; }
+    if (this.rounds.size > maxRounds + 1) {
+      const oldest = this.rounds.keys().next().value;
+      this.dropped += this.rounds.get(oldest).length;
+      this.rounds.delete(oldest);
+    }
+    if (ps.isBot && details.actor !== 'human' && details.kind !== 'combat') this.match.markPublic();
+    return event;
+  }
+
+  preview(ps) {
+    const m = this.match;
+    const enemies = m.nextEnemiesFor(ps);
+    if (!enemies.length) return;
+    const signature = JSON.stringify([m.round, enemies]);
+    if (this.previews.get(ps.seat) === signature) return;
+    this.previews.set(ps.seat, signature);
+    this.record(ps, { actor: 'system', kind: 'enemyPreview', enemies });
+  }
+
+  combat(ps, field, result, own) {
+    if (!result || !own) return;
+    const seconds = Number.isFinite(result.time) ? result.time : 0;
+    const units = (own.unitStats ?? []).slice(0, 160).map(u => {
+      const { uid, defId, kind, dmg = 0, heal = 0, kills = 0, taken = 0 } = u;
+      return { uid: uid ?? null, id: defId ?? '', kind: kind ?? 'op', damage: dmg, healing: heal, kills, damageTaken: taken,
+        ...(seconds > 0 && { dps: dmg / seconds, hps: heal / seconds }) };
+    });
+    this.record(ps, { actor: 'system', kind: 'combat', fieldId: field, seconds, outcome: result.reason,
+      synthetic: !!result.synthetic, damage: own.damageDealt ?? 0, healing: own.healingDone ?? 0, kills: own.killed ?? 0, units });
+  }
+
+  snapshot(live = false) {
+    const m = this.match;
+    const round = Math.max(1, m.round);
+    const rounds = Array.from(this.rounds, ([r, events]) => ({ round: r, events })).sort((a, b) => a.round - b.round);
+    const current = this.rounds.get(round) ?? [];
+    if (live) {
+      const publicEvents = events => events.filter(e => !humanSeatEvents.has(e) && e.actor !== 'human' && e.kind !== 'combat').map(({ action, at, ...event }) => {
+        void at;
+        return action?.t === 'g.move' && action.to ? { ...event, to: action.to, ...(action.dir && { dir: action.dir }) } : event;
+      });
+      return { round, interval: this.interval, events: publicEvents(current),
+        history: rounds.filter(r => r.round < round).slice(-3).map(r => ({ round: r.round, events: publicEvents(r.events) })) };
+    }
+    const snapshotAt = new Date(m.sched.now()).toISOString();
+    return { schema: 'stronghold-match-operations-v2', roomCode: m.roomCode, matchNo: m.opts.matchNo ?? 1,
+      modeId: m.modeId, difficulty: m.difficulty, version: m.gd.config.version?.id ?? DEFAULT_VERSION,
+      serverVersion: APP_VERSION, ...(m.opts.cs && { contentId: m.opts.cs }),
+      playerDecisionTimeScale: m.playerDecisionTimeScale,
+      startedAt: this.startedAt, snapshotAt, ...(m.ended ? { endedAt: this.endedAt ?? snapshotAt, outcome: m.outcome ?? null } : { partial: true }),
+      ...(this.dropped && { droppedEvents: this.dropped }),
+      seats: m.order.map(ps => ({ seat: ps.seat, name: ps.name, playerId: ps.playerId, isBot: ps.isBot,
+        strategy: m.botFor(ps).id, ...(m.browserBots?.bySeat.has(ps.seat) && { clientStrategy: m.browserBots.bySeat.get(ps.seat).bundle }) })),
+      rounds: [...rounds.map(row => ({ round: row.round, events: row.events.map(exportEvent) })),
+        ...(this.rounds.has(round) ? [] : [{ round, events: [] }])],
+    };
+  }
+}

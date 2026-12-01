@@ -1422,3 +1422,9 @@ it returns false for another location or a failed stow (reattaching on failure),
 The Stainless `SERVER_UPGRADE_SELF_EQUIP` handler walks a snapshot of carried items, upgrades valid normal items,
 returns each one and restores its old id if the return fails. UID, metadata and stock provenance remain attached to
 the original item. See [the match rule and footage](design/match.md#stainless-upgraded-equipment-return).
+
+
+## Client AI and operation journals
+
+The [client AI interface](CLIENT-AI.md) covers browser packages and action windows. The [observation and journal reference](CLIENT-AI-HANDOFF.md) covers the two-controller ready gate, export and server archive.
+Delegated seats receive their active bounty cards and latest settled battle summary. The browser keeps a history of the summaries it received for that seat. Enemy previews identify the gate; the public wave templates describe possible routes.

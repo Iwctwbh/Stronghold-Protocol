@@ -1,0 +1,9 @@
+{
+  "id": "example-shop-first",
+  "name": "Example Shop First",
+  "version": "1.0.0",
+  "gameVersions": [
+    "act2autochess",
+    "act3autochess@V3_1"
+  ]
+}

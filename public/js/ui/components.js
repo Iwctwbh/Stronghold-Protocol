@@ -369,7 +369,8 @@ export function Countdown({ deadline, seconds, total, warnAt = 10, label = 'COUN
   useTicker(live ? 200 : 0);
   const remain = seconds != null && Number.isFinite(Number(seconds)) ? Math.max(0, Math.floor(Number(seconds))) : live ? secondsLeft(deadline) : null;
   const warn = remain != null && remain <= warnAt;
-  const text = remain == null ? '--' : String(Math.min(999, remain)).padStart(2, '0');
+  const long = remain >= 1000 || total >= 1000;
+  const text = remain == null ? '--' : long ? `${Math.floor(remain / 60)}:${String(remain % 60).padStart(2, '0')}` : String(remain).padStart(2, '0');
   const bars = 5;
   const lit = remain == null ? 0 : Number.isFinite(total) && total > 0 ? Math.max(0, Math.min(bars, Math.ceil((remain / total) * bars))) : bars;
 

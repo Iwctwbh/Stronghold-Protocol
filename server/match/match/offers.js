@@ -15,10 +15,12 @@ export class MatchOffers {
     const alive = this.alivePlayers().filter(p => !p.left);
     if (!list.length || !alive.length) return 'none';
     for (const { pluginId, offer } of list) {
+      const windowSec = this.decisionSeconds(offer.windowSec);
+      const duration = this.scaled(windowSec * 1000);
       const w = {
         id: offer.id, pluginId, offer, at, round, seq: this.offerSeq++, slots: offer.slots,
         quorum: offer.quorum, onTimeout: offer.onTimeout, refresh: offer.refresh,
-        deadline: this.sched.now() + this.scaled(offer.windowSec * 1000),
+        deadline: this.sched.now() + duration, windowSec,
         options: new Map(), picks: new Map(), refreshUsed: new Map(), closed: false,
       };
       for (const ps of alive) {
@@ -26,7 +28,7 @@ export class MatchOffers {
         w.refreshUsed.set(ps.playerId, Array(w.slots).fill(0));
       }
       this.offerWin.push(w);
-      this._offerTimers.set(w, this.later(this.scaled(offer.windowSec * 1000), () => this._offerDeadline(w)));
+      this._offerTimers.set(w, this.later(duration, () => this._offerDeadline(w)));
       for (const ps of alive) if (ps.botControlled) this._offerBot(ps, w);
       this._offerSettleIfDone(w);
     }
@@ -59,7 +61,7 @@ export class MatchOffers {
   offerViews() {
     return this.offerWin.filter(w => !w.closed).map(w => ({
       id: w.id, pluginId: w.pluginId, seq: w.seq, at: w.at, round: w.round,
-      deadline: w.deadline, windowSec: w.offer.windowSec, quorum: w.quorum,
+      deadline: w.deadline, windowSec: w.windowSec, quorum: w.quorum,
       waiting: this._offerWaiting(w).length, players: this._offerParticipants(w).length,
       seats: this._offerParticipants(w).map(ps => ({
         playerId: ps.playerId, picked: w.picks.has(ps.playerId),
@@ -130,6 +132,8 @@ export class MatchOffers {
     else if (effect.layers) ps.addLayers(effect.layers.bond, effect.layers.count, { reason });
     else if (effect.item && !ps.acquireItem(effect.item, { source: reason })) return false;
     else if (effect.chess && !ps.acquireChess(effect.chess, { source: reason })) return false;
+    this.journal?.effect(ps, { kind: 'reward', id: effect.item ?? effect.chess ?? card.id, item: !!effect.item,
+      source: reason, level: ps.shop.level }, 'system');
     ps.dirty();
     return true;
   }
@@ -150,7 +154,7 @@ export class MatchOffers {
       this._offerSettleIfDone(w);
       this._offerProgress();
     };
-    if (this.botFor(ps).decide?.(this, ps, { kind: 'offer', key: `offer:${w.seq}`, deadline: w.deadline,
+    if (this.delegateBotTurn(ps, { kind: 'offer', key: `offer:${w.seq}`, deadline: w.deadline,
       valid: () => !w.closed && !w.picks.has(ps.playerId), complete: () => w.picks.has(ps.playerId), fallback })) return;
     this._offerDefault(ps, w);
   }

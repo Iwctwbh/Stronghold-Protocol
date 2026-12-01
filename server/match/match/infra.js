@@ -48,6 +48,7 @@ export class MatchInfra {
    * deadline is published (m.public.deadline 0 ⇒ no countdown) — the fixed presentation steps of a solo match.
    */
   setDeadline(seconds, fn, { silent = false } = {}) {
+    this.decisionTotalSeconds = null;
     this.cancel(this._phaseTimer);
     this._phaseTimer = null;
     if (this.test === true) { this._testHeld = null; this._testArmed = null; }
@@ -73,6 +74,17 @@ export class MatchInfra {
     if (this.test === true) this._testArmed = { seconds, fn, silent: !!silent };
   }
 
+  decisionSeconds(seconds, player = null) {
+    const human = player ? !player.botControlled : this.alivePlayers().some(p => !p.botControlled);
+    return human && seconds > 0 ? seconds * this.playerDecisionTimeScale : seconds;
+  }
+
+  setDecisionDeadline(seconds, fn, player = null) {
+    const scaled = this.decisionSeconds(seconds, player);
+    this.setDeadline(scaled, fn);
+    if (scaled !== seconds && this.deadline > 0) this.decisionTotalSeconds = this.scaled(scaled * 1000) / 1000;
+  }
+
   /**
    * Solo timers (research 01 §843 / 06 §3: 下半 独立模拟 has no time limit on 休整期 / 机变 — "休整期及机变阶段没有时间
    * 限制"; the strategy draft is free too): a solo match publishes a deadline ONLY for its battles. INFO_CHECK waits
@@ -93,6 +105,10 @@ export class MatchInfra {
 
   /** The strategy that plays a bot-controlled seat: its SP_BOT_STRATEGY_SEATS override, else the match's (#816 P1). */
   botFor(ps) { return this.seatBots[ps.seat] ?? this.bot; }
+
+  delegateBotTurn(ps, decision, strategy = this.botFor(ps)) {
+    return this.browserBots?.start(ps, decision) || strategy.decide?.(this, ps, decision);
+  }
 
   /** All acquisition paths share the regulation ban, including named rewards and grants outside the pool. */
   chessExcluded(rec) {
@@ -163,6 +179,7 @@ export class MatchInfra {
 
   dispatch(ps, hook, ev = {}, opts = {}) {
     this.externalAI?.observe(ps, hook, ev);
+    this.browserBots?.observe(ps, hook, ev);
     try { return this.dispatcher.dispatch(ps, hook, ev, opts); } catch (e) { this.reportError(`dispatch ${hook}`, e); return ev; }
   }
 

@@ -590,7 +590,10 @@ export class MatchBoss {
             && this._bossLeaksAgree(f, res, pid);
           this._settleBossBounties(ps, pp, perfect);
         }
-        if (pp && ps) this.dispatch(ps, 'onBattleResult', { result: pp, lpLoss: 0, perfect: !!pp.perfect, boss: true });
+        if (pp && ps) {
+          this.journal.combat(ps, f.fieldId, res, pp);
+          this.dispatch(ps, 'onBattleResult', { result: pp, battle: res, lpLoss: 0, perfect: !!pp.perfect, boss: true });
+        }
       }
     }
     this._syncTeamLp();

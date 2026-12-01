@@ -1,0 +1,40 @@
+# 客户端 AI 策略开发
+
+在同盟房间的观战席同一行点击「导入客户端 AI 文件夹」。导入目录的根需要有 `bot.json` 和 `bot.js`。导入多个目录后，房主在各 AI 席位下方独立选择策略。朋友浏览器上导入的策略由朋友点击「接管此 AI」确认。刷新页面会清空当前页面的策略，返回后可再次导入。同名不同内容的包通过构建摘要区分。
+
+[最小示例](examples/client-ai/bot.js)和[清单](examples/client-ai/bot.json)是可以直接导入的示例；它演示怎样检查当前窗口、上次反馈和剩余时间，并在合法时发出准备动作。返回 `null` 时系统按当前窗口执行原有默认选择。
+
+另有[商店采购示例](examples/client-ai-shop/bot.js)和它的[清单](examples/client-ai-shop/bot.json)。可以连续导入两个示例目录，给不同 AI 席位分别选择。
+
+## 文件与执行
+
+- `bot.json` 的必填字段为 `id`（小写英文字母开头，最多 32 个字母、数字或连字符）、`name`（最多 64 字符）、`version`（三段数字）、`gameVersions`（兼容的官方规则集 ID）。可选 `gameData: true` 请求与房间版本一致的公开规则表。
+- `bot.js` 默认导出同步函数 `decide(observation, gameData)`。允许相对路径静态导入目录内其他 `.js` 模块。模块依赖不能成环。清单加源码上限 6 MiB，最多 64 个 JS 文件，返回包上限 8192 字符。
+- 每个 AI 席位单独运行 Worker；正常决策窗口之间模块内变量可继续用。策略需要容忍 Worker 重新初始化。SES 沙箱仅提供语言能力和受限数学函数，隔离网页、网络、宿主文件、时钟和随机源。源码留在运行它的浏览器，服务器登记构建摘要等元数据。加载和单次响应都有超时，超时可终止 Worker。普通 TypedArray 和 ArrayBuffer 可用，框架没有设置单个分配或 Worker 堆内存的专用上限。
+- 确认过的策略委托仍受动作校验。每次请求附带不可重用的 `id`，绑定运行者、对局、AI 席位和窗口；只接受允许的协议字段。无效动作可收到反馈并在有效期内重试。超时、放弃或用尽动作数会触发后备策略。
+
+经房主分配且运行者确认后，运行策略的客户端会收到被委托 AI 席位的可见数据，包含该席位的私有商店和手牌。合法但质量较差的操作会照常执行。
+
+## 观察和动作
+
+`observation.v` 为 `sp-aibot/1`，另含 `id`、`strategy`、`context`、`public` 和 `own`。同一窗口的后续观察可带 `feedback: { ok: true }` 或 `{ error }`。
+
+- `context` 包含 `kind`、`window`、`match`、`gameVersion`、`actions`、`budgetMs`、`remaining`、`forecastEnabled`、`operationIntervalMs`。策略草拟窗口还给出当前可选的 `bands`。
+- 每个窗口最多接受 64 次动作尝试。整备初始决策预算最多 12 秒，其他窗口最多 5 秒。整备时，服务端在连续动作之间插入 `operationIntervalMs` 等待，相应延后决策超时。有限时的窗口仍不得超过开启时剩余阶段时间的一半，因此 `remaining` 是次数上限，实际还受 `budgetMs` 和阶段截止约束。
+- 100 ms 间隔下，64 次提交之间的服务器等待合计最多 6.3 秒。服务端已在 `budgetMs` 中补偿这段等待，计算剩余预算时直接读该字段。策略计算、消息往返和阶段截止仍影响实际可提交次数。
+- `public` 提供公开回合、战场、BAN 位、己方成员、当前草拟和已公开的首领信息。`own` 提供该席位的资金、商店、棋盘、候补、奖励、盟约、技能和敌人预览等已有视图。整备或选卡窗口可读部署格与队友侦察信息。各窗口的字段按游戏状态出现，调用方需要判断缺省值。
+- `own.activeBounties` 是整备或选卡窗口里本席效果栏的已选悬赏，条目含 `id`、`roundsLeft` 和与悬赏选择相同结构的 `card`。`roundsLeft: null` 表示之后每场都生效。
+- 服务器只发送本席最近一次已结算的战报摘要 `battle`。浏览器按席位缓存已经收到的摘要，每回合保留最新一份，最多 64 个回合。它在每个窗口的首份观察里向 Worker 提供本地 `battleHistory`，Worker 重建后仍可恢复。刷新页面、房间关闭、对局结算或切换新对局时清空缓存。
+- `own.nextEnemies` 与敌情界面同源，提供当前待战波次的上下路入口、敌种、数量、出场时间、是否飞行和首领起点（如已公开）。`gameData.waves` 提供公开波次模板中的路线坐标。策略可据此推导进攻路线；同入口存在多条可能路线时，接口没有提供该批敌人在实际模拟中的 `routeIndex`。
+- 预演开关控制内置 AI 的预演。自定义策略若实现预演，先检查 `context.forecastEnabled`，用公开规则、本席位观察和玩家可访问的敌情估算。策略观察没有真实对局种子、未来的商店结果、共享池内部库存或其他席位商店。关闭开关依赖自定义策略遵守契约，服务器仍只接受普通玩家动作。
+
+| `context.kind` | 允许动作 |
+| --- | --- |
+| `briefing` | `g.bondGroup` |
+| `recruit` | `g.diyBring` |
+| `band` | `g.band`、`g.bandSkip`、`g.bandFocus` |
+| `card` | `g.choice` |
+| `offer` | `g.offer`、`g.offerRefresh` |
+| `prep` | `g.buy`、`g.sell`、`g.move`、`g.refresh`、`g.freeze`、`g.levelUp`、`g.equip`、`g.unequip`、`g.art`、`g.destroy`、`g.reward`、`g.choice`、`g.command`、`g.commandChoice`、`g.ready`（仅 `true`） |
+
+动作载荷与[协议校验表](../shared/protocol.js)一致，直接返回含 `t` 的对象，不带 `rid`。例如冻结是 `{ t: 'g.freeze' }`；刷新成功后下次观察的 `own.shop` 为刷新后的内容。动作被拒仍需处理服务器返回的 `feedback.error`。

@@ -19,7 +19,7 @@ import { sanitizeName, TokenBucket, SessionRegistry, clientAddress, normalizeIp,
 import { StubMatch as Match } from '../server/match/StubMatch.js';
 import { Match as RealMatch } from '../server/match/Match.js';
 import { TestClient } from './helpers/wsClient.js';
-import { ERR, MAX_SEATS, MAX_SPECTATORS, PHASE, EMOTES } from '../shared/constants.js';
+import { ERR, MAX_SEATS, PHASE, EMOTES } from '../shared/constants.js';
 import { DEFAULT_VERSION, LOBBY_DEFAULT_VERSION, VERSIONS } from '../shared/versions.js';
 
 const CODE_RE = new RegExp(`^[${CODE_ALPHABET}]{4}$`);
@@ -782,7 +782,7 @@ describe('websocket lobby', () => {
   });
 
   // community report #26 (a remake feature): spectator seats — server/lobby.js header
-  test('spectator seats: join / cap / leave / host removal; never a player, never acting, never keeping a room', async () => {
+  test('spectator seats: join / leave / host removal; never a player, never acting, never keeping a room', async () => {
     const host = await pool.player('Host');
     const st = await createRoom(host);
     assert.deepEqual(st.spectators, []);
@@ -803,12 +803,11 @@ describe('websocket lobby', () => {
       await expectError(s1, msg, ERR.NOT_HOST);
     }
     await expectError(s1, { t: 'g.ready', ready: true }, ERR.WRONG_PHASE);
-    // the cap; spectators never count toward the players: two player seats still free
+    // Spectators never count toward the players: two player seats still free.
     const s2 = await pool.player('Watcher2');
     await expectOk(s2, { t: 'room.spectate', code: st.code });
-    assert.equal(MAX_SPECTATORS, 2);
     const s3 = await pool.player('Watcher3');
-    await expectError(s3, { t: 'room.spectate', code: st.code }, ERR.ROOM_FULL);
+    await expectOk(s3, { t: 'room.spectate', code: st.code });
     await joinRoom(s3, st.code);
     await expectOk(host, { t: 'room.addBot' });
     const full = await host.waitFor('room.state', (s) => s.seats.every(Boolean));
@@ -1191,13 +1190,13 @@ describe('websocket lobby', () => {
       if (reply.t === 'error') assert.ok(Object.hasOwn(ERR, reply.code), reply.code);
       if (i % 50 === 0) await delay(30); // stay well under the rate limit
     }
-    for (const t of ['room.create', 'room.join', 'room.start', 'room.addBot', 'g.infoReady']) assert.ok(okCounts[t] > 0, `fuzz never succeeded at ${t}`);
+    for (const t of ['room.create', 'room.join', 'room.start', 'room.addBot', 'room.spectate']) assert.ok(okCounts[t] > 0, `fuzz never succeeded at ${t}`);
     // invariants
     const seen = new Set();
     for (const room of srv.lobby.rooms.values()) {
       const humans = room.activeHumans();
-      assert.ok(humans.length >= 1, `room ${room.code} has no humans`);
-      assert.ok(humans.some((h) => h.playerId === room.hostId), `room ${room.code} host is not an active human`);
+      assert.ok(room.hasPeople(), `room ${room.code} has no members`);
+      assert.ok([...humans, ...room.spectators].some(h => h.playerId === room.hostId), `room ${room.code} host is not a member`);
       if (room.mode === 'solo') assert.ok(room.seats.filter(Boolean).length === 1);
       room.seats.forEach((s, i) => { if (s) assert.equal(s.seat, i); });
       for (const h of humans) {
@@ -1207,8 +1206,7 @@ describe('websocket lobby', () => {
         assert.ok(sess, 'seated session exists');
         assert.equal(sess.roomCode, room.code);
       }
-      // spectator seats: capped, none in solo rooms, never also a player (here or elsewhere), never the host
-      assert.ok(room.spectators.length <= MAX_SPECTATORS, `room ${room.code} spectator cap`);
+      // Spectators do not occupy a player seat.
       if (room.mode === 'solo') assert.equal(room.spectators.length, 0, 'no spectator seat in a solo room');
       for (const sp of room.spectators) {
         assert.ok(!seen.has(sp.playerId), 'a spectator is seated (or spectating) twice');

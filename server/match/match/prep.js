@@ -3,9 +3,9 @@
 // (onPrepEnd, PlayerState.endPrep, then COMBAT or the Final Assault / Hidden Core).
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
-import { PHASE } from '../../../shared/constants.js';
+import { PHASE, ERR } from '../../../shared/constants.js';
 import { testSlice } from '../testTrace.js';
-import { DELAYS } from './common.js';
+import { DELAYS, OK, fail } from './common.js';
 import { beginCommandPrep } from '../bandCommands.js';
 
 /**
@@ -44,8 +44,9 @@ export class MatchPrep {
       ps.recompute();
     }
     // solo / single-human matches: untimed (soloUntimed); co-op: the round's prepTime
+    for (const ps of alive) this.journal.preview(ps);
     const secs = this.soloUntimed ? null : this.gd.prepTime(this.round);
-    this.setDeadline(secs, () => this.prepDeadline());
+    this.setDecisionDeadline(secs, () => this.prepDeadline());
     let i = 0;
     for (const ps of alive) if (ps.botControlled) this.scheduleBotPrep(ps, i++);
     this.markPublic();
@@ -155,7 +156,7 @@ export class MatchPrep {
     };
     this.later(this.scaled(DELAYS.BOT_ACTION + i * DELAYS.BOT_STAGGER), () => {
       if (!valid()) return;
-      if (this.botFor(ps).decide?.(this, ps, { kind: 'prep', valid, complete: () => ps.ready,
+      if (this.delegateBotTurn(ps, { kind: 'prep', valid, complete: () => ps.ready,
         fallback: () => this.later(0, begin) })) return;
       begin();
     });
@@ -167,16 +168,38 @@ export class MatchPrep {
     this.maybeEndPrep();
   }
 
+  confirmRound(ps, { round, on }) {
+    if (!this.roundControllers?.has(ps.playerId)) return fail(ERR.SPECTATOR);
+    if (this.phase !== PHASE.PREP || !this.roundConfirmations) return fail(ERR.WRONG_PHASE);
+    if (round !== this.round) return fail(ERR.BAD_TARGET);
+    if (on) this.roundConfirmations.add(ps.playerId);
+    else this.roundConfirmations.delete(ps.playerId);
+    this.markPublic();
+    this.maybeEndPrep();
+    return OK;
+  }
+
+  roundApproved() {
+    return !this.roundControllers || (this.roundControllers.size > 0
+      && [...this.roundControllers].every(id => this.roundConfirmations?.has(id)));
+  }
+
   maybeEndPrep() {
     if (this.phase !== PHASE.PREP || this._prepEndQueued) return;
     const allReady = () => { const alive = this.alivePlayers(); return alive.length > 0 && alive.every((p) => p.ready); };
     if (!allReady()) return;
+    if (this.roundControllers && !this.roundConfirmations) {
+      this.roundConfirmations = new Set();
+      this.setDeadline(0);
+      this.markPublic();
+    }
+    if (!this.roundApproved()) return;
     const round = this.round;
     this._prepEndQueued = true;
     // the prep deadline stays armed until the phase really ends: a player may un-ready before this runs
     this.later(0, () => {
       this._prepEndQueued = false;
-      if (this.phase === PHASE.PREP && this.round === round && allReady()) this.endPrep();
+      if (this.phase === PHASE.PREP && this.round === round && allReady() && this.roundApproved()) this.endPrep();
     });
   }
 
@@ -190,18 +213,23 @@ export class MatchPrep {
       ps.ready = true;
       ps.dirty();
     }
-    this.endPrep();
+    if (this.roundControllers) this.maybeEndPrep();
+    else this.endPrep();
   }
 
   endPrep() {
     if (this.phase !== PHASE.PREP) return;
+    this.roundConfirmations = null;
     // rehearsals still waiting for a host's answer die with the prep: their bots place the default layout, a late answer
     // is ignored (Match._takeOverRehearsal / MatchRehearsal) and nothing of them runs after the phase ended
     this._cancelRehearsal();
     this.setDeadline(0);
     const alive = this.alivePlayers();
     for (const ps of alive) this.dispatch(ps, 'onPrepEnd', { round: this.round });
-    for (const ps of alive) ps.endPrep();
+    for (const ps of alive) {
+      ps.endPrep();
+      this.journal.preview(ps);
+    }
     const r = this.round;
     if (r === this.gd.bossRound) {
       this.hiddenLayerSum = alive.reduce((s, p) => s + p.activatedLayers(), 0);

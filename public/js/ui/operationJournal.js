@@ -1,0 +1,162 @@
+import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
+import { html } from './components.js';
+import { t, N_ } from '../../../shared/i18n.js';
+import { data } from '../data.js';
+import { net } from '../net.js';
+
+export function downloadJournal(log) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(log, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'stronghold-' + log.roomCode + '-' + log.matchNo + '-operations.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function JournalControls({ log = null, floating = false }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  async function exportLog() {
+    setBusy(true);
+    setError(false);
+    try { await net.request('g.botOpsExport', {}); } catch { setError(true); }
+    finally { setBusy(false); }
+  }
+  return html`<div class=${floating ? 'gm-journal-controls is-floating' : 'gm-journal-controls'}>
+    <button type="button" disabled=${busy} onClick=${() => log ? downloadJournal(log) : exportLog()}>${t('导出操作日志')}</button>
+    ${error ? html`<small role="status">${t('操作失败')}</small>` : null}
+  </div>`;
+}
+
+const kinds = {
+  'g.buy': N_('购买商品'), 'g.sell': N_('出售干员'), 'g.refresh': N_('刷新商店'),
+  'g.freeze': N_('冻结商店'), 'g.levelUp': N_('升级商店'), 'g.command': N_('使用策略主动技能'),
+  'g.commandChoice': N_('选择策略奖励'), 'g.band': N_('选择策略'), 'g.move': N_('移动干员'), 'g.art': N_('施放术法装置'),
+  'g.ready': N_('已就绪'), clientFallback: N_('使用服务器后备策略'), 'g.equip': N_('装备道具'), 'g.unequip': N_('卸下道具'),
+  freeze: N_('冻结商店'), sell: N_('出售干员'), commandRefresh: N_('刷新商店'), shop: N_('商店开张'), refresh: N_('刷新商店'), buy: N_('购买商品'), level: N_('升级商店'), band: N_('选择策略'),
+  command: N_('使用策略主动技能'), commandPick: N_('选择策略奖励'), reward: N_('选中奖励'), enemyPreview: N_('敌情预览'),
+};
+
+const fallbackReason = {
+  yield: N_('客户端交回操作'), timeout: N_('客户端超时'), disconnect: N_('客户端掉线'), limit: N_('本次动作达到上限'),
+};
+const enemyName = id => data.lookup('enemies', id)?.name || id;
+
+function enemyGroups(enemies) {
+  const groups = new Map();
+  for (const enemy of enemies) {
+    const key = enemy.enemyKey + ':' + enemy.gate;
+    const previous = groups.get(key);
+    if (previous) previous.count += enemy.count;
+    else groups.set(key, { ...enemy, key });
+  }
+  return [...groups.values()];
+}
+
+function eventLabel(event) {
+  if (event.kind === 'equip') return event.outcome === 'merged' ? t('合成道具') : event.outcome === 'consumed' ? t('使用道具') : t('装备道具');
+  if (event.kind === 'reward') {
+    if (event.enemyKey) return t('选择悬赏敌人');
+    if (event.source === 'draft' && event.item) return t('选择机变道具');
+    if (event.source === 'draft' && event.cardKind === 'tactic') return t('选择机变战术');
+    if (event.source === 'merge') return t('晋升奖励');
+  }
+  return kinds[event.kind] ? t(kinds[event.kind]) : event.kind;
+}
+
+function entryName(entry) {
+  const id = entry?.id ?? entry?.chessId ?? entry?.itemId;
+  return [entry?.item || entry?.kind === 'item' ? 'items' : 'chess', 'bands', 'effects'].map(key => data.lookup(key, id)?.name).find(Boolean) || entry?.name || id || '';
+}
+
+export function AiJournalPanel({ bot, journal }) {
+  const [selected, setRound] = useState(null);
+  const [visible, setVisible] = useState(null);
+  const [position, setPosition] = useState(null);
+  const drag = useRef(null);
+  const resize = useRef(null);
+  const id = bot?.playerId;
+  useEffect(() => setRound(null), [id]);
+  const all = [...(journal?.history ?? []), ...(journal ? [{ round: journal.round, events: journal.events }] : [])];
+  const index = Math.max(0, selected === null ? all.length - 1 : all.findIndex(x => x.round === selected));
+  const page = all[index];
+  const entries = page?.events?.filter(e => e.playerId === id) ?? [];
+  const paced = selected === null && journal?.interval > 0;
+  const scope = id + ':' + page?.round;
+  const cursor = visible?.scope === scope ? visible.n : entries.at(-1)?.n;
+  const next = entries.find(e => e.n > cursor);
+  useEffect(() => {
+    if (!paced || !next) return;
+    const timer = setTimeout(() => setVisible({ scope, n: next.n }), journal.interval);
+    return () => clearTimeout(timer);
+  }, [paced, next?.n, scope, journal?.interval]);
+  useEffect(() => {
+    if (visible?.scope !== scope && cursor !== undefined) setVisible({ scope, n: cursor });
+  }, [scope, cursor, visible?.scope]);
+  if (!bot || !journal || !page) return html`<${JournalControls} floating=${true} />`;
+  const strategy = bot.clientStrategy ? bot.clientStrategy.name + ' ' + bot.clientStrategy.version : bot.botStrategy;
+  function start(e) {
+    if (e.button !== 0) return;
+    const r = e.currentTarget.parentElement.getBoundingClientRect();
+    drag.current = { id: e.pointerId, x: e.clientX - r.left, y: e.clientY - r.top, width: r.width, height: r.height };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function move(e) {
+    const active = drag.current;
+    if (active?.id !== e.pointerId) return;
+    const left = Math.min(Math.max(0, innerWidth - active.width), Math.max(0, e.clientX - active.x));
+    const top = Math.min(Math.max(0, innerHeight - active.height), Math.max(0, e.clientY - active.y));
+    setPosition(previous => ({ ...previous, left, top, right: 'auto' }));
+  }
+  function resizeTo(bounds, dx, dy) {
+    const right = Math.min(innerWidth, Math.max(0, bounds.right));
+    const top = Math.min(Math.max(0, innerHeight - 1), Math.max(0, bounds.top));
+    const roomHeight = innerHeight - top;
+    const width = Math.min(right, Math.max(235, bounds.width + dx));
+    const height = Math.min(roomHeight, Math.max(192, bounds.height + dy));
+    setPosition({ left: right - width, top, right: 'auto', width, height });
+  }
+  function startResize(e) {
+    if (e.button !== 0) return;
+    const bounds = e.currentTarget.parentElement.getBoundingClientRect();
+    resize.current = { id: e.pointerId, x: e.clientX, y: e.clientY, bounds };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function moveResize(e) {
+    const active = resize.current;
+    if (active?.id === e.pointerId) resizeTo(active.bounds, active.x - e.clientX, e.clientY - active.y);
+  }
+  function keyResize(e) {
+    const step = e.shiftKey ? 32 : 8;
+    const dx = e.key === 'ArrowLeft' ? step : e.key === 'ArrowRight' ? -step : 0;
+    const dy = e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0;
+    if (!dx && !dy) return;
+    e.preventDefault();
+    e.stopPropagation();
+    resizeTo(e.currentTarget.parentElement.getBoundingClientRect(), dx, dy);
+  }
+  return html`<aside class=${position?.height ? 'gm-ai-journal is-resized' : 'gm-ai-journal'} style=${position}>
+    <header onPointerDown=${start} onPointerMove=${move} onLostPointerCapture=${() => { drag.current = null; }}>${t('AI 操作日志')}<strong>${bot.name}</strong>
+      ${strategy ? html`<span class="gm-journal-strategy" title=${t('AI 策略')}>${strategy}</span>` : null}</header>
+    <nav aria-label=${t('回合')}><button type="button" disabled=${index === 0} onClick=${() => setRound(all[index - 1].round)}>${t('上一回合')}</button>
+      <b>R${page.round}</b><button type="button" disabled=${index >= all.length - 1} onClick=${() => setRound(index + 1 === all.length - 1 ? null : all[index + 1].round)}>${t('下一回合')}</button>
+      ${selected === null ? null : html`<button type="button" class="gm-journal-current" onClick=${() => setRound(null)}>${t('当前回合')}</button>`}</nav>
+    <ol>${entries.filter(e => !paced || e.n <= cursor).map(e => html`<li key=${e.n}>
+      <span>${eventLabel(e)} ${e.kind === 'clientFallback' && fallbackReason[e.reason] ? t(fallbackReason[e.reason]) : entryName(e)}${e.targetId && e.outcome !== 'merged' ? ' → ' + (e.targetName || data.lookup('chess', e.targetId)?.name || e.targetId) : ''} ${e.level ? 'Lv.' + e.level : ''} ${e.price != null && !(e.kind === 'shop' && e.funds != null) ? e.price + ' ' + t('资金') : ''} ${e.to?.area === 'board' ? '(' + e.to.row + ', ' + e.to.col + ') ' + (e.dir || e.to.dir || '') : ''}</span>
+      ${e.coin != null ? html`<span> · ${t('赏金 {coin}', { coin: e.coin })}</span>` : null}
+      ${e.gain != null ? html`<span> +${e.gain} ${t('资金')}</span>` : null}
+      ${e.funds != null ? html`<span> · ${e.kind === 'shop' ? t('目前资金') : t('剩余资金')} ${e.funds}</span>` : null}
+      ${e.enemyKey ? html`<small class="gm-journal-enemies">${enemyName(e.enemyKey)} ×${e.count ?? 1}</small>` : null}
+      ${e.enemies?.length ? html`<div class="gm-journal-enemies">${enemyGroups(e.enemies).map(enemy => html`<span key=${enemy.key}>${enemyName(enemy.enemyKey)} ×${enemy.count} · ${enemy.gate === 'upper' ? t('上路') : t('下路')}</span>`)}</div>` : null}
+      ${e.slots?.length ? html`<ul class="gm-journal-shop">${e.slots.map((slot, i) => {
+        const name = entryName(slot) || '—';
+        const label = slot?.price == null ? name : name + ' · ' + slot.price + ' ' + t('资金');
+        return html`<li key=${i} title=${label}>${slot?.price != null ? html`<b>${slot.price}</b> ` : null}${name}</li>`;
+      })}</ul>` : null}
+    </li>`)}</ol>
+    <${JournalControls} />
+    <button type="button" class="gm-journal-resize" aria-label=${t('调整日志窗口大小')} title=${t('调整日志窗口大小')}
+      onPointerDown=${startResize} onPointerMove=${moveResize} onLostPointerCapture=${() => { resize.current = null; }}
+      onKeyDown=${keyResize}><span aria-hidden="true">↙</span></button>
+  </aside>`;
+}

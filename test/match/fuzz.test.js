@@ -46,6 +46,9 @@ function randomIntent(rng, m, ps) {
     case 'g.art': return { t, itemUid: uid(), row: rng.int(19), col: rng.int(21) };
     case 'g.reward': case 'g.choice': return { t, idx: rng.int(6) };
     case 'g.ready': return { t, ready: rng() < 0.4 };
+    case 'g.spectatorReady': return { t, round: Math.max(1, m.round ?? 1), on: rng() < 0.5 };
+    case 'g.aiAction': return { t, seat: rng.int(4), id: '00000000-0000-4000-8000-000000000001',
+      action: rng() < 0.5 ? null : { t: 'g.refresh' } };
     case 'g.emote': return { t, id: rng.pick(EMOTES) };
     case 'g.watch': return { t, fieldId: rng.pick(['n:p_0', 'n:p_1', 'n:ai_0', 'u', 'b1', 'b2', 'zz', '']) };
     case 'g.autoplay': return { t, on: rng() < 0.05 };

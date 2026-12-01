@@ -50,7 +50,7 @@ const noopLog = { info() {}, warn() {}, error() {}, debug() {} };
 /** The lobby options a worker can take (JSON-safe: no callbacks, no data, no class). */
 export function wireOptions(opts) {
   const out = {};
-  for (const k of ['roomCode', 'mode', 'difficulty', 'modeId', 'aiPicksLast', 'soloUnlimited', 'seats', 'spectators', 'seed', 'matchNo', 'cs', 'vs', 'requireCs', 'kitted', 'version']) {
+  for (const k of ['roomCode', 'mode', 'difficulty', 'modeId', 'aiPicksLast', 'soloUnlimited', 'seats', 'spectators', 'roundControllers', 'browserBots', 'botStrategySeats', 'botLogInterval', 'botForecast', 'playerDecisionTimeScale', 'seed', 'matchNo', 'cs', 'vs', 'requireCs', 'kitted', 'version']) {
     if (opts[k] !== undefined) out[k] = opts[k];
   }
   // A test room must arrive as a test match. Forwarding these only when the flag is set keeps every other
@@ -59,6 +59,7 @@ export function wireOptions(opts) {
     out.test = true;
     if (typeof opts.hostId === 'string') out.hostId = opts.hostId;
   }
+  if (typeof opts.publishJournal === 'function') out.publishJournal = true;
   // Rule switches ride with the content set. A room that declares none keeps today's worker payload.
   if (opts.rules && typeof opts.rules === 'object' && !Array.isArray(opts.rules)) out.rules = opts.rules;
   return out;
@@ -138,7 +139,10 @@ export class MatchProxy {
   cancelSetupReroll(playerId, voteId) { return this._request('cancelSetupReroll', [playerId, voteId]); }
   onDisconnect(playerId) { this._notify('onDisconnect', [playerId]); }
   onReconnect(playerId) { this._notify('onReconnect', [playerId]); }
-  onLeave(playerId) { this._notify('onLeave', [playerId]); }
+  onLeave(playerId) {
+    if (this.opts.publishJournal) void this._request('onLeave', [playerId]);
+    else this._notify('onLeave', [playerId]);
+  }
   /**
    * Host migration. A normal plugin match never posted setHost (the proxy had no such method, so lobby
    * callMatch no-op'd). Only a test match follows the new host, because g.test checks hostId in the worker.
@@ -189,6 +193,12 @@ export class MatchProxy {
       this.pending.delete(m.id);
       p.resolve(m.result ?? { ok: true });
       this._forgetIfDone();
+      return;
+    }
+    if (m.type === 'journal') {
+      if (this.journalSaved) return;
+      this.journalSaved = true;
+      this.opts.publishJournal?.(m.log);
       return;
     }
     if (this.disposed) return;

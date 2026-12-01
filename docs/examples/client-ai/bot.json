@@ -1,0 +1,10 @@
+{
+  "id": "example-visible-strategy",
+  "name": "Example Visible Strategy",
+  "version": "1.0.0",
+  "gameVersions": [
+    "act2autochess",
+    "act3autochess@V3_1"
+  ],
+  "gameData": false
+}

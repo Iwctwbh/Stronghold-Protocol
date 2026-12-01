@@ -246,6 +246,8 @@ import { MatchPause } from './match/pause.js';
 import { MatchPhases } from './match/phases.js';
 import { MatchSetupVote } from './match/setupVote.js';
 import { MatchSpDraft } from './match/spDraft.js';
+import { BrowserBotDriver } from './browserDriver.js';
+import { MatchJournal } from './matchJournal.js';
 import { MatchPrep } from './match/prep.js';
 import { MatchCombat } from './match/combat.js';
 import { MatchClientCombat } from './match/clientCombat.js';
@@ -351,10 +353,12 @@ export class Match {
     this.dispatcher = new EffectDispatcher(this, this.registry);
     this.BattleClass = typeof opts.BattleClass === 'function' ? opts.BattleClass : Battle;
     this.battleContent = opts.battleContent || 'full';
+    const decisionScale = opts.playerDecisionTimeScale;
+    this.playerDecisionTimeScale = Number.isFinite(decisionScale) && decisionScale > 0 && decisionScale <= 1000 ? decisionScale : 1;
     this.timerScale = Number.isFinite(opts.timerScale) && opts.timerScale >= 0 ? opts.timerScale : 1;
     this.gameSpeed = Number.isFinite(opts.combatSpeed) && opts.combatSpeed > 0 ? Math.min(opts.combatSpeed, 200) : GAME_SPEED;
     /** layouts a bot rehearses per prep with the real simulation (bot.js; 0 = heuristic placement only) */
-    this.botRehearsal = Number.isInteger(opts.botRehearsal) && opts.botRehearsal >= 0 ? Math.min(opts.botRehearsal, 8) : BOT_REHEARSAL_DEFAULT;
+    this.botRehearsal = opts.botForecast === false ? 0 : Number.isInteger(opts.botRehearsal) && opts.botRehearsal >= 0 ? Math.min(opts.botRehearsal, 8) : BOT_REHEARSAL_DEFAULT;
     this.bot = getBotStrategy(opts.botStrategy ?? env('SP_BOT_STRATEGY'));
     /** per-seat overrides of this.bot (seat → strategy; empty by default — botFor) */
     this.seatBots = getBotStrategySeats(opts.botStrategySeats ?? env('SP_BOT_STRATEGY_SEATS'));
@@ -556,6 +560,10 @@ export class Match {
     // so one callback cannot run to HARD_CAP_SECONDS. Virtual time stays unbounded (the defaults
     // above). The input journal records the steps that callback took; replay stops there.
     this.externalAI = createExternalAI(this, opts);
+    this.browserBots = opts.browserBots?.length ? new BrowserBotDriver(this, opts.browserBots) : null;
+    this.journal = new MatchJournal(this, opts.botLogInterval);
+    this.roundControllers = Array.isArray(opts.roundControllers) ? new Set(opts.roundControllers.filter(id => this.spectators.has(id))) : null;
+    this.roundConfirmations = null;
     if (this.test && opts.journal !== false) installTestTrace(this, opts);
   }
 }

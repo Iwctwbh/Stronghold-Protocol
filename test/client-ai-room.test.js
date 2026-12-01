@@ -1,0 +1,290 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer } from '../server/index.js';
+import { TestClient } from './helpers/wsClient.js';
+import { DEFAULT_VERSION } from '../shared/versions.js';
+import { PHASE } from '../shared/constants.js';
+import { BrowserBotDriver } from '../server/match/browserDriver.js';
+import { MatchJournal } from '../server/match/matchJournal.js';
+import { VirtualScheduler } from '../server/match/scheduler.js';
+import { attachBrowserBots, readBrowserBot } from '../public/js/browserBots.js';
+
+test('shared journals protect balances and shops of manual, autoplay and departed human seats', () => {
+  const people = [
+    { playerId: 'human', seat: 0, isBot: false },
+    { playerId: 'autoplay', seat: 1, isBot: false, autoplay: true, botControlled: true },
+    { playerId: 'departed', seat: 2, isBot: false, left: true, botControlled: true },
+    { playerId: 'bot', seat: 3, isBot: true, botControlled: true },
+  ];
+  const [human, autoplay, departed, bot] = people;
+  const m = { startedAt: 0, sched: { now: () => 1 }, opts: {}, gd: { config: {} }, round: 1, phase: PHASE.PREP, order: people,
+    markPublic() {}, botFor: () => ({ id: 'legacy' }) };
+  const journal = new MatchJournal(m, 100);
+  const slots = [{ id: 'private-card', price: 2 }];
+  journal.observe(human, { actor: 'human' }, { t: 'g.command', effectId: 'skill', target: {} }, () => {
+    const effect = journal.effect(human, { kind: 'command', price: 1, level: 3, slots });
+    assert.equal(Object.hasOwn(effect, 'slots'), false);
+    effect.funds = 8;
+    return { ok: true };
+  });
+  const refresh = journal.effect(autoplay, { kind: 'refresh', level: 3, price: 1, funds: 7, slots });
+  assert.equal(Object.hasOwn(refresh, 'slots'), false);
+  const command = journal.effect(departed, { kind: 'command', price: 0 });
+  command.funds = 6;
+  journal.effect(departed, { kind: 'sell', gain: 2, funds: 8 });
+  journal.effect(bot, { kind: 'shop', price: 0, funds: 5, slots });
+  m.round = 2;
+  bot.isBot = false;
+  journal.effect(bot, { kind: 'refresh', price: 1, funds: 4, slots });
+  assert.deepEqual(journal.snapshot(true).events, []);
+  const [live] = journal.snapshot(true).history[0].events;
+  assert.equal(live.kind, 'shop');
+  assert.equal(live.funds, 5);
+  assert.deepEqual(live.slots, slots);
+  assert.equal(journal.snapshot(true).history[0].events.length, 1);
+
+  const verifyExport = () => {
+    const events = journal.snapshot().rounds.flatMap(row => row.events);
+    const [manual, auto, leftCommand, leftSell, aiShop, takenOver] = events;
+    assert.deepEqual(manual.effects, [{ kind: 'command', price: 1, level: 3 }]);
+    assert.equal(auto.actor, 'builtin-ai');
+    assert.deepEqual([auto.price, auto.level, leftCommand.price, leftSell.gain], [1, 3, 0, 2]);
+    for (const event of [manual, auto, leftCommand, leftSell, takenOver]) {
+      assert.equal(Object.hasOwn(event, 'funds'), false);
+      assert.equal(Object.hasOwn(event, 'slots'), false);
+    }
+    assert.deepEqual([aiShop.funds, aiShop.slots], [5, slots]);
+  };
+  verifyExport();
+  m.ended = true;
+  verifyExport();
+});
+
+test('four AI allow ordinary joins as spectators and wait for both round controllers', { timeout: 35000 }, async t => {
+  const server = await startServer({ port: 0, host: '127.0.0.1', quiet: true });
+  t.after(() => server.close());
+  const connect = async name => {
+    const socket = await TestClient.connect('ws://127.0.0.1:' + server.port + '/ws');
+    t.after(() => socket.close());
+    return { socket, who: await socket.hello(name) };
+  };
+  const send = async (socket, type, payload = {}) => {
+    const reply = await socket.request({ t: type, ...payload });
+    assert.equal(reply.t, 'ok', JSON.stringify(reply));
+  };
+  const { socket: host, who } = await connect('host');
+  await send(host, 'room.create', { mode: 'coop', difficulty: 'NORMAL' });
+  const { code } = await host.waitFor('room.state');
+  await send(host, 'room.spectate', { code });
+  for (let n = 0; n < 4; n++) await send(host, 'room.addBot');
+  const { socket: second, who: secondWho } = await connect('friend');
+  await send(second, 'room.join', { code });
+  const { socket: third } = await connect('third');
+  await send(third, 'room.join', { code });
+  const { socket: fourth } = await connect('fourth');
+  await send(fourth, 'room.join', { code });
+  const build = 'd'.repeat(64);
+  const register = { id: 'example', name: 'Example', version: '1.0.0', gameVersion: DEFAULT_VERSION, build };
+  await send(host, 'room.aiRegister', register);
+  await send(host, 'room.aiRegister', { ...register, id: 'other', name: 'Other', build: 'e'.repeat(64) });
+  await host.waitFor('room.state', m => m.ai?.packages.length === 2 && m.spectators?.length === 4);
+  await send(host, 'room.aiAssign', { seat: 0, playerId: who.playerId, build });
+  await send(host, 'room.setBotForecast', { on: false });
+  await send(host, 'room.start');
+  assert.equal((await host.request({ t: 'g.spectatorReady', round: 1, on: true })).t, 'error');
+  let prepActed = false;
+  let refreshes = 0;
+  const refreshedShops = [];
+  let bought = false;
+  let balanceAfterBuy;
+  const deadline = Date.now() + 24000;
+  while (Date.now() < deadline) {
+    const msg = await host.waitFor(null, m => m.t === 'm.aiDecision' || m.t === 'm.public' && m.roundReady, 24000);
+    if (msg.roundReady) break;
+    const { observation, seat } = msg;
+    assert.equal(Object.hasOwn(observation.public, 'seed'), false);
+    assert.equal(Object.hasOwn(observation.public, 'hiddenBossId'), false);
+    assert.equal(observation.context.forecastEnabled, false);
+    let action = null;
+    if (observation.context.kind === 'prep') {
+      if (!prepActed) {
+        if (refreshes > refreshedShops.length) refreshedShops.push(observation.own);
+        assert.equal((await second.request({ t: 'g.aiAction', seat, id: observation.id, action: { t: 'g.ready', ready: true } })).t, 'error');
+        if (refreshes < 2 && observation.own.funds >= observation.own.shop.refreshPrice) {
+          action = { t: 'g.refresh' };
+          refreshes += 1;
+        } else if (!bought) {
+          const slot = observation.own.shop.slots.findIndex(s => s?.kind === 'chess' && !s.sold && s.price <= observation.own.funds);
+          assert.notEqual(slot, -1, 'the opening shop has an affordable operator after two refreshes');
+          action = { t: 'g.buy', slot };
+          bought = true;
+        } else {
+          balanceAfterBuy = observation.own.funds;
+          action = { t: 'g.ready', ready: true };
+          prepActed = true;
+        }
+      }
+    }
+    await send(host, 'g.aiAction', { seat, id: observation.id, action });
+    assert.equal((await host.request({ t: 'g.aiAction', seat, id: observation.id, action })).t, 'error');
+  }
+  assert.equal(prepActed, true);
+  assert.equal(refreshes, 2);
+  const wait = await second.waitFor('m.public', m => m.roundReady && m.phase === PHASE.PREP, 10000);
+  assert.deepEqual(wait.roundReady.controllers, [who.playerId, secondWho.playerId]);
+  assert.equal((await third.request({ t: 'g.spectatorReady', round: 1, on: true })).t, 'error');
+  await send(host, 'g.spectatorReady', { round: 1, on: true });
+  await second.waitFor('m.public', m => m.roundReady?.ready?.includes(who.playerId));
+  await send(third, 'g.botOpsExport');
+  const { log } = await third.waitFor('m.botOpsExport');
+  assert.equal(log.partial, true);
+  assert.equal(log.seats[0].clientStrategy.name, 'Example');
+  assert.ok(log.rounds.flatMap(r => r.events).some(e => e.kind === 'enemyPreview' && e.enemies.some(enemy => enemy.count > 0)));
+  const shopEvents = log.rounds.flatMap(r => r.events).filter(e => e.actor === 'client-ai' && e.kind === 'refresh');
+  assert.equal(shopEvents.length, 2);
+  for (const [i, event] of shopEvents.entries()) {
+    assert.equal(event.funds, refreshedShops[i].funds);
+    assert.deepEqual(event.slots.map(s => s?.price ?? null), refreshedShops[i].shop.slots.map(s => s?.price ?? null));
+  }
+  assert.ok(shopEvents[0].n < shopEvents[1].n);
+  const buy = log.rounds.flatMap(r => r.events).find(e => e.actor === 'client-ai' && e.kind === 'buy');
+  assert.equal(buy?.funds, balanceAfterBuy);
+  assert.equal(buy?.item, false);
+  assert.ok(log.rounds.flatMap(r => r.events).some(e => e.actor === 'client-ai' && e.action.t === 'g.ready'));
+  await send(third, 'room.leave');
+  await send(second, 'g.spectatorReady', { round: 1, on: true });
+  await host.waitFor('m.public', m => m.phase === PHASE.COMBAT, 6000);
+});
+
+
+test('a human-only match can export its own accepted actions during play and at settlement', { timeout: 15000 }, async t => {
+  const app = await startServer({ port: 0, host: '127.0.0.1', quiet: true });
+  t.after(() => app.close());
+  const socket = await TestClient.connect('ws://127.0.0.1:' + app.port + '/ws');
+  t.after(() => socket.close());
+  const { playerId } = await socket.hello('Solo');
+  assert.equal((await socket.request({ t: 'room.create', mode: 'solo', difficulty: 'NORMAL' })).t, 'ok');
+  const roomState = await socket.waitFor('room.state');
+  assert.equal((await socket.request({ t: 'room.start' })).t, 'ok');
+  const briefing = await socket.waitFor('m.public', m => m.phase === PHASE.INFO_CHECK);
+  assert.equal((await socket.request({ t: 'g.infoReady', setupRevision: briefing.setupRevision ?? 0 })).t, 'ok');
+  assert.equal((await socket.request({ t: 'g.botOpsExport' })).t, 'ok');
+  const { log } = await socket.waitFor('m.botOpsExport');
+  const action = log.rounds.flatMap(r => r.events).find(e => e.action?.t === 'g.infoReady');
+  assert.equal(action?.actor, 'human');
+  assert.equal(action?.playerId, playerId);
+  assert.equal(log.partial, true);
+  assert.equal(briefing.botOps.events.some(e => e.actor === 'human'), false);
+  app.lobby.rooms.get(roomState.code).match.finish({ victory: false, reason: 'test' });
+  const finish = await socket.waitFor('m.result');
+  assert.equal(finish.botOpsExport.partial, undefined);
+  assert.equal(finish.botOpsExport.version, DEFAULT_VERSION);
+  assert.match(finish.botOpsExport.serverVersion, /^\d+\.\d+\.\d+/);
+  assert.ok(finish.botOpsExport.startedAt <= action.at);
+  assert.ok(action.at <= finish.botOpsExport.endedAt);
+  assert.ok(finish.botOpsExport.endedAt <= finish.botOpsExport.snapshotAt);
+  assert.ok(finish.botOpsExport.rounds.some(r => r.events.some(e => e.n === action.n)));
+});
+
+
+test('AI pacing preserves decision time and respects the phase cutoff', () => {
+  for (const [interval, remainingPhaseMs] of [[100, 26000], [500, 0], [500, 26000]]) {
+    const sched = new VirtualScheduler();
+    const initial = sched.now();
+    const card = { effectId: 'bounty_test', enemyKey: 'enemy_test', coin: 5, count: 1, payout: 'kill' };
+    const bot = { isBot: true, alive: true, seat: 0, gd: {}, bounties: [{ id: 'selected', roundsLeft: 2, card }],
+      privateView: () => ({}), deployMap: () => new Map() };
+    const teammate = { ...bot, seat: 1 };
+    const handled = [];
+    const frames = [];
+    const fallbacks = [];
+    const match = {
+      opts: {}, gd: { config: {} }, sched, round: 1,
+      deadline: remainingPhaseMs ? initial + remainingPhaseMs : 0,
+      publicView: () => ({}), deployFieldOf: () => 'normal', alivePlayers: () => [bot],
+      later: (ms, fn) => sched.setTimeout(fn, ms), cancel: h => sched.clearTimeout(h),
+      sendTo: (_playerId, frame) => frames.push(frame),
+      journal: { interval, record: (_bot, record) => fallbacks.push(record.reason) },
+      _handleSeatIntent: (_bot, action) => { handled.push(action.t); return { ok: true }; },
+    };
+    const operator = 'operator';
+    const driver = new BrowserBotDriver(match, [0, 1].map(seat => ({ seat, playerId: operator, bundle: { id: 'test', build: 'a'.repeat(64) } })));
+    driver.observe(bot, 'onBattleResult', { result: { killed: 4 } });
+    driver.observe(teammate, 'onBattleResult', { result: { killed: 99 } });
+    match.round = 2;
+    driver.observe(bot, 'onBattleResult', { result: { killed: 7 } });
+    driver.observe(bot, 'onBattleResult', { result: { killed: 8, leaked: [{ enemyKey: 'known', hiddenData: true }] } });
+    assert.equal(driver.start(bot, { kind: 'prep', valid: () => true,
+      complete: () => handled.at(-1) === 'g.ready', fallback: () => {} }), true);
+
+    const attempts = Math.min(64, remainingPhaseMs ? Math.ceil(remainingPhaseMs / 2 / interval) : 64);
+    for (let i = 0; i < attempts; i++) {
+      const request = frames.at(-1);
+      assert.equal(request.t, 'm.aiDecision');
+      assert.equal(request.observation.context.remaining, 64 - i);
+      assert.equal(request.observation.context.budgetMs, remainingPhaseMs ? Math.min(12000, remainingPhaseMs / 2 - i * interval) : 12000);
+      assert.equal(request.observation.own.activeBounties[0].card.coin, 5);
+      assert.equal(request.observation.battle.killed, 8);
+      assert.deepEqual(request.observation.battle.leaked, [{ enemyKey: 'known' }]);
+      assert.equal(Object.hasOwn(request.observation, 'battleHistory'), false);
+      const t = i === 63 ? 'g.ready' : 'g.freeze';
+      assert.deepEqual(driver.receive(operator, { seat: 0, id: request.observation.id,
+        action: t === 'g.ready' ? { t, ready: true } : { t } }), { ok: true });
+      if (i + 1 < attempts) {
+        const sent = frames.length;
+        sched.advance(interval - 1);
+        assert.equal(frames.length, sent);
+        sched.advance(1);
+      }
+    }
+
+    if (attempts < 64) {
+      sched.advance(interval);
+      assert.equal(sched.now() - initial, remainingPhaseMs / 2);
+      assert.deepEqual(fallbacks, ['timeout']);
+    } else {
+      assert.equal(sched.now() - initial, 63 * interval);
+      assert.deepEqual(fallbacks, []);
+    }
+    assert.equal(handled.length, attempts);
+    assert.equal(frames.at(-1).t, 'm.aiDecisionEnd');
+  }
+});
+
+test('the browser restores only its locally received battle history after a worker restart', async t => {
+  const workers = [];
+  const handlers = new Map();
+  const net = { on: (name, fn) => handlers.set(name, fn), request: async () => ({ ok: true }) };
+  t.mock.method(globalThis, 'setTimeout', () => 1);
+  const Worker = globalThis.Worker;
+  globalThis.Worker = class {
+    constructor() { workers.push(this); }
+    postMessage(msg) {
+      if (msg.sources) queueMicrotask(() => this.onmessage({ data: { ready: true } }));
+      else this.observation = msg.observation;
+    }
+    terminate() {}
+  };
+  t.after(() => {
+    if (Worker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = Worker;
+  });
+  const file = (name, contents) => ({ webkitRelativePath: 'test/' + name, size: contents.length, text: async () => contents });
+  const { build } = await readBrowserBot([
+    file('bot.json', JSON.stringify({ id: 'history-test', name: 'History test', version: '1.0.0', gameVersions: [DEFAULT_VERSION] })),
+    file('bot.js', 'export default () => null;'),
+  ], DEFAULT_VERSION);
+  attachBrowserBots(net);
+  const send = async (seat, match, window, round, killed) => {
+    handlers.get('m.aiDecision')({ seat, build, window, observation: { id: window, context: { match, budgetMs: 1000 },
+      battle: { round, killed }, battleHistory: [{ round: 0, killed: 99 }] } });
+    await Promise.resolve();
+    return workers.at(-1).observation.battleHistory;
+  };
+  assert.deepEqual(await send(0, 'a', 'w1', 1, 4), [{ round: 1, killed: 4 }]);
+  handlers.get('m.aiDecisionEnd')({ seat: 0, window: 'w1', reason: 'timeout' });
+  assert.deepEqual(await send(1, 'a', 'w2', 2, 20), [{ round: 2, killed: 20 }]);
+  assert.deepEqual(await send(0, 'a', 'w3', 3, 8), [{ round: 1, killed: 4 }, { round: 3, killed: 8 }]);
+  assert.deepEqual(await send(0, 'b', 'w4', 1, 2), [{ round: 1, killed: 2 }]);
+  handlers.get('m.result')();
+});

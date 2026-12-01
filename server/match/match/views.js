@@ -78,10 +78,13 @@ export class MatchViews {
   publicView() {
     const v = {
       t: 'm.public',
+      botOps: this.journal.snapshot(true),
+      ...(this.roundConfirmations && { roundReady: { round: this.round, controllers: [...this.roundControllers], ready: [...this.roundConfirmations] } }),
       phase: this.phase,
       round: this.round,
       lastRound: this.gd.lastRound,
       deadline: this.deadline,
+      ...(this.deadline > 0 && this.decisionTotalSeconds && { decisionTotalSeconds: this.decisionTotalSeconds }),
       serverNow: this.sched.now(),
       modeId: this.modeId,
       difficulty: this.difficulty,
@@ -114,6 +117,8 @@ export class MatchViews {
       // solo pause (g.pause, DESIGN §14): the battle, its field clock and every deadline are frozen while true
       paused: !!this.paused,
       players: this.order.map((ps) => ({
+        ...(ps.isBot && { botStrategy: this.botFor(ps).id }),
+        ...(this.browserBots?.bySeat.has(ps.seat) && { clientStrategy: this.browserBots.bySeat.get(ps.seat).bundle }),
         playerId: ps.playerId,
         seat: ps.seat,
         name: ps.name,

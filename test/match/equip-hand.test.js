@@ -231,3 +231,17 @@ test('covenant control retains the mixed hand, visible temp deadline and readine
   ps.endPrep(); assert.equal(ps.find(due.uid), null);
   assert.equal(ps.m.phase, PHASE.PREP);
 });
+
+
+test('an accepted equip identifies both the item and the operator in the exported journal', t => {
+  const { m, ps, item, chess } = setup(t);
+  const it = item(), op = chess();
+  const [row, col] = legalTileFor(m, ps, op.id);
+  assert.ok(ps.move(op.uid, { area: 'board', row, col }, 'RIGHT').ok);
+  assert.ok(m.handle(ps.playerId, { t: 'g.equip', itemUid: it.uid, targetUid: op.uid }).ok);
+  const event = m.journal.snapshot().rounds.flatMap(r => r.events).find(e => e.kind === 'g.equip');
+  assert.equal(event.actor, 'human');
+  const equip = event.effects.find(e => e.kind === 'equip');
+  assert.deepEqual([equip.id, equip.targetId, equip.itemUid, equip.targetUid, equip.outcome], [it.id, op.id, it.uid, op.uid, 'equipped']);
+  assert.ok(equip.name && equip.targetName);
+});

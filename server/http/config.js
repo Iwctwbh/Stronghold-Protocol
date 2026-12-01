@@ -145,6 +145,10 @@ export function lobbyOptionsFrom(opts, log = null) {
     if (opts[k] != null) lobbyOptions[k] = opts[k];
   }
   applyEnvLimits(lobbyOptions, LOBBY_LIMIT_ENV, log);
+  const scale = opts.playerDecisionTimeScale ?? process.env.SP_PLAYER_DECISION_TIME_SCALE?.trim();
+  const multiplier = scale == null || scale === '' ? 100 : Number(scale);
+  lobbyOptions.playerDecisionTimeScale = multiplier > 0 && multiplier <= 1000 ? multiplier : 100;
+  if (multiplier !== lobbyOptions.playerDecisionTimeScale) log?.warn?.('[config] invalid SP_PLAYER_DECISION_TIME_SCALE; using 100');
   // Per instance only: startServer({ roomCode }) or the --room-code argument parsed by server/index.js. No environment
   // variable is read here, so a stop / restart without the argument is random again.
   const roomCode = parseRoomCode(opts.roomCode);

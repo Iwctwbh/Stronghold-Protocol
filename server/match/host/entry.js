@@ -233,6 +233,7 @@ function create(matchId, opts) {
       now: Date.now,
       send: (playerId, msg) => { post({ type: 'send', matchId, playerId, msg }); return true; },
       broadcast: (msg) => post({ type: 'broadcast', matchId, msg }),
+      ...(opts.publishJournal === true && { publishJournal: (log) => post({ type: 'journal', matchId, log }) }),
       onEnd: (summary) => post({ type: 'end', matchId, summary: plain(summary) }),
       ...(sched ? { scheduler: sched } : {}),
     });

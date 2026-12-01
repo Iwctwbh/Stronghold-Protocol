@@ -253,6 +253,7 @@ export class PlayerEconomy {
     this.m.dispatch(this, 'onBuy', { piece, slot, price, kind: slot.kind });
     this._afterSpend(price, 'buy');
     this.recompute();
+    this.m.journal?.effect(this, { kind: 'buy', id: slot.id, item: slot.kind === 'item', slot: slotIdx, price, funds: this.funds });
     return OK;
   }
 
@@ -271,13 +272,23 @@ export class PlayerEconomy {
     this.round.refreshes++;
     this.m.dispatch(this, 'onRefresh', { slots: this.shop.slots, free, price });
     this._afterSpend(price, 'refresh');
+    this.shopEvent('refresh', price);
     this.dirty();
     return OK;
+  }
+
+  shopEvent(kind, price = 0) {
+    const journal = this.m.journal;
+    if (!journal || !this.botControlled && journal.active?.ps !== this) return;
+    const slots = this.isBot ? this.shop.slots.map(s => s && !s.sold
+      ? { id: s.id, item: s.kind === 'item', price: this.priceOf(s) } : null) : undefined;
+    journal.effect(this, { kind, level: this.shop.level, price, funds: this.funds, ...(slots && { slots }) });
   }
 
   freeze() {
     const g = this._gate(); if (g) return g;
     this.shop.frozen = !this.shop.frozen;
+    this.m.journal?.effect(this, { kind: 'freeze', frozen: this.shop.frozen });
     for (const s of this.shop.slots) if (s && !s.sold) s.frozen = this.shop.frozen;
     this.dirty();
     return OK;
@@ -296,6 +307,7 @@ export class PlayerEconomy {
     this.m.tickerFor('SHOP_LEVEL', [this.name, String(this.shop.level)], { playerId: this.playerId, param: String(this.shop.level) });
     this.m.dispatch(this, 'onLevelUp', { level: this.shop.level, price });
     this._afterSpend(price, 'levelUp');
+    this.shopEvent('level', price);
     this.dirty();
     return OK;
   }
@@ -320,6 +332,7 @@ export class PlayerEconomy {
     this.round.sells++;
     this.checkItemMerges();
     this.recompute();
+    this.m.journal?.effect(this, { kind: 'sell', id: piece.id, uid, gain, funds: this.funds });
     return OK;
   }
 }

@@ -288,6 +288,7 @@ export function phaseTotalSeconds(pub, config, myId = null) {
   const timers = isObj(config?.timers) ? config.timers : {};
   const mode = isObj(config?.modes) ? config.modes[pub.modeId] : null;
   const num = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+  if (num(pub.decisionTotalSeconds)) return pub.decisionTotalSeconds;
   switch (pub.phase) {
     case PHASE.INFO_CHECK: return num(timers.infoCheck) ?? 25;
     case PHASE.CUSTOM_CHECK: {

@@ -51,22 +51,22 @@ export class MatchSpDraft {
     const available = s.cards.filter(c => this.spCardAvailable(c)).map(c => c.idx);
     if (s.idx >= s.order.length || !available.length) { this.setDeadline(0); this.later(0, () => this.finishSpDraft()); return; }
     const token = ++this._turnToken;
+    const cur = this.players.get(this.spTurn());
     if (!s.untimed) {
       const first = s.idx === 0;
       const secs = this.isSolo && this.gd.config.version?.rules?.soloTimed ? 150 : first ? this.gd.timer('spFirst') : this.gd.timer('spTurn');
-      this.setDeadline(secs, () => {
+      this.setDecisionDeadline(secs, () => {
         if (this.phase !== PHASE.SP_DRAFT || token !== this._turnToken) return;
         const ps = this.players.get(this.spTurn());
         if (!ps) return;
         const avail = s.cards.filter(c => this.spCardAvailable(c)).map(c => c.idx);
         if (!avail.length) { this.finishSpDraft(); return; }
         this._applyCard(ps, avail[Math.floor(this.rngDraft() * avail.length)]);
-      });
+      }, cur);
       s.turnDeadline = this.deadline;
     } else {
       this.setDeadline(0);
     }
-    const cur = this.players.get(this.spTurn());
     if (cur && cur.botControlled) this.scheduleSpBot();
     this.markPublic();
   }
@@ -80,7 +80,7 @@ export class MatchSpDraft {
       const avail = this.sp.cards.filter(c => this.spCardAvailable(c)).map(c => c.idx);
       if (!avail.length) return;
       const fallback = () => this._applyCard(ps, this.botFor(ps).pickCard(this, ps, this.sp.cards, avail));
-      if (this.botFor(ps).decide?.(this, ps, { kind: 'card',
+      if (this.delegateBotTurn(ps, { kind: 'card',
         valid: () => this.phase === PHASE.SP_DRAFT && token === this._turnToken,
         complete: () => this.sp?.picks[ps.playerId] != null, fallback })) return;
       fallback();
@@ -105,11 +105,19 @@ export class MatchSpDraft {
     if (!card) return;
     s.picks[ps.playerId] = idx;
     s.taken[idx] = ps.playerId;
+    this.logPickedCard(ps, card, 'draft', { family: s.family, eventId: s.eventId ?? null });
     try { applyCard(this, ps, card); } catch (e) { this.reportError(`applyCard ${card.id}`, e); }
     this.markPrivate(ps);
     this.markPublic();
     onPickCard(this, ps, card); // AI bots say "思考" when they take a bounty (enabled by default; SP_BOT_EMOTES=0 silences it)
     this.startSpTurn();
+  }
+
+  logPickedCard(ps, card, source, draft = {}) {
+    this.journal?.effect(ps, { kind: 'reward', id: card.id, name: card.name ?? null, item: card.kind === 'item', source,
+      cardKind: card.kind, ...draft,
+      ...(card.kind === 'bounty' ? { coin: card.coin } : { level: ps.shop.level }),
+      ...(card.enemyKey && { enemyKey: card.enemyKey, count: card.count ?? 1 }) }, 'system');
   }
 
   finishSpDraft() {
@@ -149,7 +157,9 @@ export class MatchSpDraft {
     const pending = ps.personalChoice;
     if (!pending || pending.id !== choiceId || pending.round !== this.round) return fail(ERR.BAD_TARGET);
     if (!Number.isInteger(idx) || idx < 0 || idx >= pending.cards.length) return fail(ERR.BAD_TARGET);
-    if (!this.addBounty(ps, pending.cards[idx])) return fail(ERR.BAD_TARGET);
+    const card = pending.cards[idx];
+    if (!this.addBounty(ps, card)) return fail(ERR.BAD_TARGET);
+    this.logPickedCard(ps, bountyCard(this.gd, card), 'personal');
     ps.personalChoice = null;
     ps.dirty();
     return OK;

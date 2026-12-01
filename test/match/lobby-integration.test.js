@@ -178,6 +178,7 @@ test('co-op spectator over websockets: watches the real match like an eliminated
   await ok(s, { t: 'g.watch', fieldId: `n:${a.id}` });
   const scout = await s.waitFor('m.field', (f) => f.prep === true);
   assert.equal(scout.fieldId, `n:${a.id}`);
+  await ok(a, { t: 'g.refresh' });
   await ok(a, { t: 'g.ready', ready: true });
   const start = await s.waitFor('b.start', (x) => x.kind === 'normal', 10000);
   assert.equal(start.watch, true);
@@ -192,13 +193,28 @@ test('co-op spectator over websockets: watches the real match like an eliminated
   assert.deepEqual(rs.spectators, [{ playerId: s.id, name: 'Spec', connected: true }]);
   await back.waitFor('m.public');
   await a.waitFor('m.public', (p) => p.phase === 'PREP' && p.round === 2, 15000);
+  const botIds = new Set(info.players.filter(p => p.isBot).map(p => p.playerId));
   for (const c of [s, back]) {
     assert.equal(c.log.filter((x) => x.t === 'm.private' || x.t === 'm.toast' || x.t === 'm.unitStats').length, 0, 'no private frame');
-    assert.ok(!c.log.some((x) => /"(funds|hand|shop|temp)":/.test(JSON.stringify(x))), 'no private player data');
+    for (const { botOps, ...frame } of c.log) {
+      assert.doesNotMatch(JSON.stringify(frame), /"(funds|hand|shop|temp)":/, 'no private player data outside the AI journal');
+      const operations = [...(botOps?.events ?? []), ...(botOps?.history ?? []).flatMap(row => row.events)];
+      assert.ok(operations.every(event => botIds.has(event.playerId)), 'the live journal contains only AI seats');
+    }
   }
-  // the last player leaves: the match ends and the room closes for its spectator
+  await ok(back, { t: 'g.botOpsExport' });
+  const { log } = await back.waitFor('m.botOpsExport');
+  const refresh = log.rounds.flatMap(row => row.events).find(event => event.playerId === a.id && event.action?.t === 'g.refresh');
+  assert.ok(refresh?.effects.some(effect => effect.kind === 'refresh' && effect.level === 1));
+  assert.doesNotMatch(JSON.stringify(refresh), /"(funds|slots)":/, 'shared exports omit the human shop and balance');
+  // The last player leaving ends the mixed match. Its viewer can host the remaining AI in the lobby.
   await ok(a, { t: 'g.leave' });
-  assert.equal((await back.waitFor('room.closed', () => true, 5000)).reason, 'empty');
+  const result = await back.waitFor('m.result', () => true, 5000);
+  assert.equal(result.reason, 'abandoned');
+  assert.deepEqual(result.botOpsExport.rounds.flatMap(row => row.events).find(event => event.n === refresh.n), refresh);
+  const after = await back.waitFor('room.state', state => !state.inMatch && state.hostId === s.id, 5000);
+  assert.equal(after.code, st.code);
+  await ok(back, { t: 'room.leave' });
   assert.deepEqual(errors, []);
 });
 

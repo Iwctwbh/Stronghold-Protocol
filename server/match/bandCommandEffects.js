@@ -105,6 +105,7 @@ export function commandPlan(ps, skill, target, ctx) {
           ps.rollShop();
           const slots = slotsOf(ps);
           ids.forEach((id, i) => { if (slots[i] !== undefined) replace(ps, ctx, slots[i], id); });
+          ps.shopEvent?.('commandRefresh');
           // [ASSUMED] A command refresh is not a manual-refresh event (no extra refresh payment or trait triggers).
         } };
       }

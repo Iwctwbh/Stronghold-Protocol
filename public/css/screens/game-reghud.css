@@ -449,3 +449,14 @@
 .gm__bonds--pf .bond.is-active .bond__core { background: var(--pf-bond-on) center / 129% 129% no-repeat; box-shadow: none; }
 .gm__bonds--pf .bond.is-active .bond__icon { filter: brightness(0) invert(1); }
 .gm__bonds--pf .bond.is-active .bond__glyph { color: #fff; }
+
+/* Without a card prefab, keep the labels anchored inside the card. */
+.scard.scard--reg-basic { overflow: hidden; }
+.scard--reg-basic .scard__tierbox { bottom: 6%; left: 5%; }
+.scard--reg-basic .scard__namebar { bottom: 21%; left: 5%; right: 5%; height: .23rem; background: #111917e8; }
+.scard--reg-basic .scard__plate { display: flex; align-items: center; gap: .045rem; padding-inline: .035rem; }
+.scard--reg-basic .scard__prof { position: static; flex: none; }
+.scard--reg-basic .scard__name { position: static; display: block; min-width: 0; padding-inline: .035rem; text-overflow: ellipsis; }
+.scard--reg-basic .scard__bonds { bottom: 4%; left: 28%; right: 3%; height: 15%; justify-content: center; }
+.scard.scard--reg-basic .scard__skill { bottom: 36%; }
+.scard.scard--reg-basic .scard__itemart { inset: 18% 15% 32%; }

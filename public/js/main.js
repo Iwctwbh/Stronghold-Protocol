@@ -38,6 +38,7 @@
 // `version`, versions.js matchFrameVersion), also on a freshly loaded page that never saw the room.
 
 // Polyfills first (older Safari / Firefox ESR): every module evaluated after this one sees them.
+import { attachBrowserBots } from './browserBots.js';
 import './ui/compat.js';
 import { ReleaseNotesHost } from './ui/releaseNotes.js';
 import { render } from '../vendor/preact.module.js';
@@ -443,6 +444,7 @@ async function boot() {
   installStatsRecorder(store); // follows the match on screen, so a 放弃模拟 can be recorded (ui/stats.js)
   // the loadout / 干员持有 / 自选 settings by operator, shown for the data on screen (DESIGN §35.23; a v1 store migrates)
   installSettingsViews();
+  attachBrowserBots(net);
   installLoadoutSync({ net });
   installOwnershipSync({ net });
   installDiySync({ net });

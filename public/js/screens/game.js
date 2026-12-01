@@ -135,7 +135,7 @@ import {
   previewEnemyKey, prepCamera, prepCameraFor, deployFoldsShop, deployZoomStep, deployZoomRemember, prepDeployCamera, deployFieldOf, fieldTile, panelSide, panelSlots, bondPopupPlace, unitLoadout, deployedRecord,
   mergeTarget, mergeProgress, modeOffBonds, readyFundsPrompt, readyCommandPrompt, readyPrompt, readyShopFold, ownerBandId, ownDiyRecord, ownStandIn, roundStartReplay, heldDraftPub,
 } from '../ui/gameLogic.js';
-import { toast } from '../ui/toasts.js';
+import { toast, toastError } from '../ui/toasts.js';
 import { LoadoutButton } from './loadout.js';
 import { BriefingScreen } from './briefing.js';
 import { BandDraftScreen } from './bandDraft.js';
@@ -143,6 +143,7 @@ import { DiyCheckScreen } from './diyCheck.js';
 import { ResultScreen } from './settle.js';
 import { ProtocolBoot, preloadBootArt, bootArtReady, BOOT_LEAVE_MS } from '../ui/protocolBoot.js';
 import { net } from '../net.js';
+import { AiJournalPanel, JournalControls, downloadJournal } from '../ui/operationJournal.js';
 import { store, useStore, shallowEqual, serverNow, isSpectating } from '../store.js';
 import { battleRunner } from '../battle/runner.js';
 import '../ui/pluginFrame.js';
@@ -191,7 +192,9 @@ export const BOOT_MIN_MS = 2300;
 /** Router for the in-match screens. */
 export function GameScreen() {
   const pub = useStore((s) => s.match.public);
+  const resultJournal = useStore(s => s.match.result?.botOpsExport);
   const hasResult = useStore((s) => !!s.match.result);
+  useEffect(() => net.on('m.botOpsExport', ({ log }) => downloadJournal(log)), []);
   const ended = useStore((s) => !!s.room && !s.room.inMatch && !!s.match.public);
   const away = useStore((s) => s.away, Object.is, awayStore);
   const autoplay = useStore((s) => !!(Array.isArray(s.match.public?.players) && s.match.public.players.find((p) => p && p.playerId === s.me.playerId)?.autoplay));
@@ -232,12 +235,14 @@ export function GameScreen() {
   }
   const mode = phaseMode(pub.phase);
   let body;
+  let usesField = false;
   if (hasResult || mode === 'result') body = html`<${ResultScreen} />`;
   else if (mode === 'briefing') body = html`<${BriefingScreen} />`;
   else if (mode === 'diy') body = html`<${DiyCheckScreen} />`;
   else if (mode === 'draft' || held) body = html`<${BandDraftScreen} held=${held} />`;
-  else body = html`<${MatchScreen} />`;
+  else { body = html`<${MatchScreen} />`; usesField = true; }
   return html`${body}
+    ${usesField ? null : html`<${JournalControls} floating=${true} log=${resultJournal} />`}
     ${voteRoom && (hasResult || mode === 'result') ? html`<${VersionVote} room=${voteRoom} class="vervote--float" />` : null}
     ${(away || autoplay) && !hasResult && mode !== 'result' && !ended ? html`<${AwayOverlay} />` : null}
     ${ended && !hasResult && mode !== 'result' ? html`<${MatchEnded} />` : null}
@@ -1198,8 +1203,19 @@ function MatchScreen() {
   // 「本局不再提醒」 box mutes that reason for the rest of this match (this screen's life: a new match mounts it anew).
   const askingReady = useRef(false);
   const commandAskMuted = useRef(false);
+  const observerReadyPending = useRef(false);
   const toggleReady = useCallback(async (r) => {
     const L = live.current;
+    if (L.spectator) {
+      const gate = L.pub?.roundReady;
+      if (observerReadyPending.current || L.pub?.phase !== PHASE.PREP || !gate || gate.round !== L.pub.round || !gate.controllers.includes(L.myId)) return;
+      observerReadyPending.current = true;
+      setReadyBusy(true);
+      try { await net.request('g.spectatorReady', { round: gate.round, on: r }); }
+      catch (error) { toastError(error); }
+      finally { observerReadyPending.current = false; setReadyBusy(false); }
+      return;
+    }
     const me = Array.isArray(L.pub?.players) ? L.pub.players.find((p) => p && p.playerId === L.myId) : null;
     const autoplay = !!me?.autoplay;
     const funds = r ? readyFundsPrompt(L.priv, { keptBands: data.get('config')?.economy?.leftoverFundsKeptByBands, autoplay }) : null;
@@ -1778,7 +1794,13 @@ function MatchScreen() {
         togglePauseRef.current(!L.paused);
         return;
       }
-      if (L.pub?.phase !== PHASE.PREP || !L.priv) return;
+      if (L.pub?.phase !== PHASE.PREP) return;
+      if (act === 'ready' && L.spectator && L.pub.roundReady?.controllers.includes(L.myId)) {
+        e.preventDefault();
+        toggleReady(!L.pub.roundReady.ready.includes(L.myId));
+        return;
+      }
+      if (!L.priv) return;
       e.preventDefault(); // a focused HUD button must not also activate (Space, or any key bound) — see shortcutFor
       if (act === 'ready' && e.target instanceof HTMLElement && e.target.closest('button, [role="button"]')) e.target.blur();
       if (act === 'ready') {
@@ -1860,6 +1882,7 @@ function MatchScreen() {
   // the observing pill names the player whose bonds the strip shows (the same teammate as the strip's "👁 name" tag)
   const observingName = cc && combat && watchedFid ? (!strip.self && stripFid === watchedFid ? strip.name : (players.find((p) => p.fieldId === watchedFid || ownFieldId(p.playerId) === watchedFid)?.name || t('队友'))) : null;
   const watchedP = watchingOther ? (players.find((p) => p.playerId !== myId && (watching === ownFieldId(p.playerId) || (watching === p.fieldId && String(watching).startsWith('n:')))) || null) : null;
+  const showWatchedBoard = watchingOther && !combat;
   const watchedName = watchingOther ? (watchedP?.name || players.find((p) => watching === p.fieldId)?.name || t('队友')) : null;
   const stripBonds = strip.bonds;
   // a popup opened from the strip or from 本局信息 closes when the strip changes hands (another teammate scouted /
@@ -1961,6 +1984,7 @@ function MatchScreen() {
     <div class="gm__field" ref=${hostRef} onContextMenu=${(e) => e.preventDefault()}></div>
     ${viewKind === 'loading' ? html`<div class="gm__loading"><${Spinner} label="LOADING FIELD" /></div>` : null}
     <div class="gm__vignette" aria-hidden="true"></div>
+    <${AiJournalPanel} bot=${pub?.players?.find(p => p?.isBot && p.playerId === strip.ownerId)} journal=${pub?.botOps} />
     ${tempNotice ? html`<${TempRowNotice} equipHand=${equipHand} view=${view} count=${temp.count} items=${temp.items} label=${!drag && !facing}
       ready=${phase === PHASE.PREP && !!priv?.ready} />` : null}
     ${showPrep && view && viewKind !== 'loading' && priv && !pen ? html`<${StandInTags} view=${view} priv=${priv} getChess=${gd.chess} backups=${gd.backups} diyData=${{ chess: data.get('chess'), backups: data.get('backups') }} />` : null}
@@ -2000,7 +2024,7 @@ function MatchScreen() {
 
       <div class="gm__effects"><${EffectsList} effects=${viewedEffects} command=${showPrep && priv?.command && !spectator ? html`<${BandCommand} command=${priv.command} priv=${priv} view=${view} editable=${editable} />` : null} /></div>
 
-      ${watchingOther && !combat ? html`<div class="gm__watching" role="status">
+      ${showWatchedBoard ? html`<div class="gm__watching" role="status" title=${spectator ? t('观战中 · 点击左侧成员头像切换查看') : undefined}>
         <${GIcon} name="eye" /><span>${tParts('正在查看 {name} 的阵地（只读）', { name: html`<b>${watchedName}</b>` })}</span>
         ${spectator ? null : html`<${Button} size="sm" variant="primary" icon="back" onClick=${() => watchPlayer({ playerId: myId })}>${t('返回自己')}<//>`}
       </div>` : null}
@@ -2021,7 +2045,7 @@ function MatchScreen() {
         spectating=${!alive} spectator=${spectator} onWatch=${watchField}
         client=${cc ? { progress, observing: observingName ? { name: observingName } : null, onBack: alive ? backHome : null, layers, layer, onLayer: setLayer } : null} />` : null}
 
-      ${showDeadPill(alive, phase) ? (spectator
+      ${showDeadPill(alive, phase) && (!spectator || !showWatchedBoard) ? (spectator
         ? html`<div class="gm__dead gm__dead--spectator" role="status"><${GIcon} name="eye" />${t('观战中 · 点击左侧成员头像切换查看')}</div>`
         : html`<div class="gm__dead" role="status"><${Icon} name="close" />${t('你已被淘汰 · 可继续观战队友')}</div>`) : null}
 
