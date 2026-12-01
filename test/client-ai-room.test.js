@@ -180,6 +180,18 @@ test('four AI allow ordinary joins as spectators and wait for both round control
   await send(third, 'room.leave');
   await send(second, 'g.spectatorReady', { round: 1, on: true });
   await host.waitFor('m.public', m => m.phase === PHASE.COMBAT, 6000);
+  await send(second, 'g.botOpsExport');
+  const partial = (await second.waitFor('m.botOpsExport')).log;
+  assert.equal(partial.replay, undefined, 'battle seeds are exported only at settlement');
+  server.lobby.rooms.get(code).match.finish({ victory: false, reason: 'test' });
+  const playback = (await second.waitFor('m.result')).botOpsExport.replay;
+  assert.equal(playback.schema, 1);
+  assert.equal(playback.battles.length, 4);
+  for (const spec of playback.battles) {
+    assert.equal(spec.round, 1);
+    assert.ok(spec.stageId && spec.routes.length && spec.spawns.length);
+    assert.ok(spec.players.every(p => !('funds' in (p.contentInfo ?? {}))));
+  }
 });
 
 
