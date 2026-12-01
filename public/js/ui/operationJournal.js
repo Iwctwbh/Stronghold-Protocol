@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
-import { html } from './components.js';
+import { html, Icon } from './components.js';
 import { t, N_ } from '../../../shared/i18n.js';
 import { data } from '../data.js';
 import { net } from '../net.js';
@@ -25,7 +25,7 @@ export function downloadJournal(log) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function JournalControls({ log = null, floating = false }) {
+export function JournalControls({ log = null, location = 'corner' }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   async function exportLog() {
@@ -34,8 +34,13 @@ export function JournalControls({ log = null, floating = false }) {
     try { await net.request('g.botOpsExport', {}); } catch { setError(true); }
     finally { setBusy(false); }
   }
-  return html`<div class=${floating ? 'gm-journal-controls is-floating' : 'gm-journal-controls'}>
-    <button type="button" disabled=${busy} onClick=${() => log ? downloadJournal(log) : exportLog()}>${t('导出操作日志')}</button>
+  const compact = location === 'corner';
+  const label = t('导出操作日志');
+  return html`<div class=${'gm-journal-control gm-journal-control--' + location}>
+    <button type="button" data-testid="journal-export" class=${compact ? 'gm__gear' : 'gm-journal-control__action'} disabled=${busy}
+      aria-label=${label} title=${label} onClick=${() => log ? downloadJournal(log) : exportLog()}>
+      <${Icon} name="download" />${compact ? null : label}
+    </button>
     ${error ? html`<small role="status">${t('操作失败')}</small>` : null}
   </div>`;
 }
@@ -115,7 +120,7 @@ export function AiJournalPanel({ bot, journal }) {
   useEffect(() => {
     if (visible?.scope !== scope && cursor !== undefined) setVisible({ scope, n: cursor });
   }, [scope, cursor, visible?.scope]);
-  if (!bot || !journal || !page) return html`<${JournalControls} floating=${true} />`;
+  if (!bot || !journal || !page) return null;
   const strategy = bot.clientStrategy ? bot.clientStrategy.name + ' ' + bot.clientStrategy.version : bot.botStrategy;
   function start(e) {
     if (e.button !== 0) return;
@@ -176,7 +181,6 @@ export function AiJournalPanel({ bot, journal }) {
         return html`<li key=${i} title=${label}>${slot?.price != null ? html`<b>${slot.price}</b> ` : null}${name}</li>`;
       })}</ul>` : null}
     </li>`)}</ol>
-    <${JournalControls} />
     <button type="button" class="gm-journal-resize" aria-label=${t('调整日志窗口大小')} title=${t('调整日志窗口大小')}
       onPointerDown=${startResize} onPointerMove=${moveResize} onLostPointerCapture=${() => { resize.current = null; }}
       onKeyDown=${keyResize}><span aria-hidden="true">↙</span></button>
