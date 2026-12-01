@@ -4,11 +4,23 @@ import { t, N_ } from '../../../shared/i18n.js';
 import { data } from '../data.js';
 import { net } from '../net.js';
 
+export function journalDownload(log, now = new Date()) {
+  const exportedAt = now.toISOString();
+  const stamp = exportedAt.replace(/:/g, '-');
+  const room = /^[A-Z0-9]+$/i.test(log.roomCode) ? log.roomCode.toUpperCase() : 'LOCAL';
+  const matchNo = Number.isSafeInteger(log.matchNo) && log.matchNo > 0 ? log.matchNo : 1;
+  const version = /^\d[\w.-]*$/.test(log.serverVersion ?? '') ? '-v' + log.serverVersion : '';
+  const partial = log.partial ? '-partial' : '';
+  const filename = 'stronghold-operations-' + room + '-match-' + matchNo + version + '-' + stamp + partial + '.json';
+  return { filename, snapshot: { ...log, exportedAt } };
+}
+
 export function downloadJournal(log) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(log, null, 2)], { type: 'application/json' }));
+  const { filename, snapshot } = journalDownload(log);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'stronghold-' + log.roomCode + '-' + log.matchNo + '-operations.json';
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
