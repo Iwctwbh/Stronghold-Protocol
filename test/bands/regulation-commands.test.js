@@ -921,3 +921,27 @@ test('re-picking a command through the draft resets cost and stock; an upgrade k
   assert.equal(ps.command.records.aceffect_band_55.used, 0);
   assert.equal(ps.command.records.aceffect_band_55.readyRound, 0);
 });
+
+test('active command journals keep the original target and redact a human shop offer', t => {
+  const { h, ps, use, view } = setup(t, 'band_transfer');
+  const invoke = (target, actor) => {
+    const msg = { t: 'g.command', effectId: view().effectId, target };
+    assert.ok(h.m.journal.observe(ps, { actor }, msg, () => use(target)).ok);
+  };
+  invoke({ slot: 0 }, 'human');
+  let record = h.m.journal.snapshot().rounds[0].events.findLast(e => e.kind === 'g.command');
+  assert.deepEqual(record.effects[0].commandTarget, { kind: 'shop', slot: 0 });
+  assert.ok(!('funds' in record.effects[0]));
+
+  const piece = grant(ps, 3);
+  const originalId = piece.id;
+  ps.bandId = 'band_yan2'; syncCommand(ps);
+  ps.isBot = true;
+  invoke({ uid: piece.uid }, 'client-ai');
+  record = h.m.journal.snapshot(true).events.findLast(e => e.kind === 'command');
+  assert.ok(record);
+  assert.equal(record.commandTarget.id, originalId);
+  assert.equal(record.commandTarget.uid, piece.uid);
+  assert.equal(record.commandTarget.name, data.chess[originalId].name);
+  assert.equal(record.action, undefined);
+});

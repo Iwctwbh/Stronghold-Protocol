@@ -174,6 +174,24 @@ export function commandView(ps) {
   };
 }
 
+function journalCommandTarget(ps, target) {
+  if (target.uid != null) {
+    const piece = ps.find(target.uid)?.piece;
+    if (piece) {
+      const name = ps.gd.chess(piece.id)?.name;
+      return { kind: piece.kind, uid: piece.uid, id: piece.id, ...(name && { name }) };
+    }
+  }
+  if (target.slot != null) {
+    // A targeted offer still belongs to the human seat's private shop.
+    const offer = ps.isBot ? ps.shop.slots[target.slot] : null;
+    if (!offer) return { kind: 'shop', slot: target.slot };
+    const name = (offer.kind === 'item' ? ps.gd.item(offer.id) : ps.gd.chess(offer.id))?.name;
+    return { kind: 'shop', slot: target.slot, id: offer.id, offerKind: offer.kind, ...(name && { name }) };
+  }
+  if (target.row != null) return { kind: 'tile', row: target.row, col: target.col };
+}
+
 /** Validate first, prepare all random draws second, then pay and commit the effect once. */
 export function useCommand(ps, effectId, target, ctx) {
   const gate = ps._gate(); if (gate) return gate;
@@ -194,7 +212,9 @@ export function useCommand(ps, effectId, target, ctx) {
     if (['skill_cost_round_grow_reset_on_use', 'skill_cost_reduce_on_buy_bond'].includes(b.key)) state.currentCost = s.cost;
     if (b.key === 'skill_cost_grow_per_use') state.currentCost += paramsOf(b).count;
   }
-  const event = ps.m.journal?.effect(ps, { kind: 'command', id: effectId, price: cost });
+  const commandTarget = ps.m.journal && journalCommandTarget(ps, target);
+  const event = ps.m.journal?.effect(ps, { kind: 'command', id: effectId, price: cost,
+    ...(s.name && { name: s.name }), ...(commandTarget && { commandTarget }) });
   plan.apply();
   ps._afterSpend(cost, 'command');
   ps.recompute();
