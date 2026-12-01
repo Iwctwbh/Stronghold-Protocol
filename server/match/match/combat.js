@@ -5,6 +5,7 @@
 
 import { PHASE, GEO } from '../../../shared/constants.js';
 import { deriveSeed } from '../../sim/rng.js';
+import { buildBattleSpec } from '../../sim/spec.js';
 import { withBounties } from '../waves.js';
 import { planUnite } from '../unite.js';
 import { FieldRunner, DeadBattle } from '../fields.js';
@@ -43,7 +44,18 @@ export class MatchCombat {
     return out;
   }
 
-  _normalBattle(ps) { return this.newBattle(this._normalOpts(ps)); }
+  _journalBattleOptions(opts, boss = null) {
+    try {
+      this.journal.battle(buildBattleSpec({ ...opts, ...morphBattleOpt(this.rules), content: this.battleContent,
+        boss, cs: this.cs, vs: this.vs, version: this.data.config?.version?.id }));
+    } catch (error) { this.reportError('journal replay field', error); }
+  }
+
+  _normalBattle(ps) {
+    const opts = this._normalOpts(ps);
+    this._journalBattleOptions(opts);
+    return this.newBattle(opts);
+  }
 
   /** Battle options of a player's normal field (after the onBattleStart handlers). */
   _normalOpts(ps, { preview = false, board = ps.board } = {}) {

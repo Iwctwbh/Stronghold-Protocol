@@ -6,6 +6,8 @@ import { DEFAULT_VERSION } from '../../shared/versions.js';
 const recorded = new Set('g.bondGroup g.infoReady g.rerollVote g.band g.bandSkip g.diyBring g.buy g.sell g.move g.refresh g.freeze g.levelUp g.equip g.unequip g.art g.destroy g.reward g.choice g.command g.commandChoice g.offer g.offerRefresh g.ready g.autoplay g.pause g.spectatorReady'.split(' '));
 const maxEvents = 512;
 const maxRounds = 64;
+const maxReplayBytes = 2 * 1024 * 1024;
+const maxReplayFields = 160;
 const humanSeatEvents = new WeakSet();
 
 function omitPrivateShop({ funds, slots, ...event }) {
@@ -45,6 +47,11 @@ export class MatchJournal {
     this.active = null;
     this.rounds = new Map();
     this.previews = new Map();
+    this.replayFields = new Map();
+    this.replayBytes = 0;
+    this.droppedReplayFields = 0;
+    this.replayBossPool = [];
+    this.droppedPoolSamples = 0;
   }
 
   observe(ps, meta, msg, handler) {
@@ -107,6 +114,27 @@ export class MatchJournal {
     this.record(ps, { actor: 'system', kind: 'enemyPreview', enemies });
   }
 
+  battle(spec) {
+    if (!spec?.stageId || !spec?.fieldId) return;
+    // This is exactly the spec available to viewers once the field starts.
+    const view = this.match._spectatorSpec({ spec });
+    const key = view.round + ':' + view.fieldId;
+    if (this.replayFields.has(key)) return;
+    const bytes = Buffer.byteLength(JSON.stringify(view));
+    if (this.replayFields.size >= maxReplayFields || this.replayBytes + bytes > maxReplayBytes) {
+      this.droppedReplayFields++;
+      return;
+    }
+    this.replayBytes += bytes;
+    this.replayFields.set(key, view);
+  }
+
+  bossPool(msg, fields) {
+    if (this.replayBossPool.length >= 2048) { this.droppedPoolSamples++; return; }
+    const elapsed = Object.fromEntries(fields.filter(f => f.cc).map(f => [f.fieldId, this.match._fieldElapsed(f)]));
+    this.replayBossPool.push({ round: this.match.round, hp: msg.hp, teamLp: msg.teamLp, acked: msg.acked, elapsed });
+  }
+
   combat(ps, field, result, own) {
     if (!result || !own) return;
     const seconds = Number.isFinite(result.time) ? result.time : 0;
@@ -116,7 +144,9 @@ export class MatchJournal {
         ...(seconds > 0 && { dps: dmg / seconds, hps: heal / seconds }) };
     });
     this.record(ps, { actor: 'system', kind: 'combat', fieldId: field, seconds, outcome: result.reason,
-      synthetic: !!result.synthetic, damage: own.damageDealt ?? 0, healing: own.healingDone ?? 0, kills: own.killed ?? 0, units });
+      synthetic: !!result.synthetic, total: own.total ?? 0, deaths: own.deaths ?? 0,
+      leaked: (own.leaked ?? []).map(row => ({ enemyKey: row.enemyKey, counted: row.counted !== false, lp: row.lpr ?? 1 })),
+      damage: own.damageDealt ?? 0, healing: own.healingDone ?? 0, kills: own.killed ?? 0, units });
   }
 
   snapshot(live = false) {
@@ -139,6 +169,10 @@ export class MatchJournal {
       playerDecisionTimeScale: m.playerDecisionTimeScale,
       startedAt: this.startedAt, snapshotAt, ...(m.ended ? { endedAt: this.endedAt ?? snapshotAt, outcome: m.outcome ?? null } : { partial: true }),
       ...(this.dropped && { droppedEvents: this.dropped }),
+      ...(m.ended && this.replayFields.size > 0 && { replay: { schema: 1, battles: [...this.replayFields.values()],
+        ...(this.replayBossPool.length && { bossPool: [...this.replayBossPool] }),
+        ...(this.droppedReplayFields && { droppedFields: this.droppedReplayFields }),
+        ...(this.droppedPoolSamples && { droppedPoolSamples: this.droppedPoolSamples }) } }),
       seats: m.order.map(ps => ({ seat: ps.seat, name: ps.name, playerId: ps.playerId, isBot: ps.isBot,
         strategy: m.botFor(ps).id, ...(m.browserBots?.bySeat.has(ps.seat) && { clientStrategy: m.browserBots.bySeat.get(ps.seat).bundle }) })),
       rounds: [...rounds.map(row => ({ round: row.round, events: row.events.map(exportEvent) })),

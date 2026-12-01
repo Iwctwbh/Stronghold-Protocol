@@ -113,6 +113,7 @@ export class MatchBoss {
         bossId,
       };
       if (this.clientCombat) return { fieldId, kind: hidden ? 'hidden' : 'boss', players: g.map((p) => p.playerId), opts: bopts, battle: null, live: true };
+      this._journalBattleOptions(bopts, { poolHp: this.bossPool.hp, poolMax: this.bossPool.maxHp });
       const battle = this.newBattle(bopts);
       try {
         battle.on('enemyLeak', (ctx) => this._bossLeak(ctx && ctx.enemy), { priority: -1000, owner: 'match' });
@@ -454,6 +455,7 @@ export class MatchBoss {
     if (!force && key === this._lastPoolKey) return;
     this._lastPoolKey = key;
     this._lastPoolAt = now;
+    this.journal.bossPool(msg, this.fields);
     this.broadcast(msg);
   }
 
