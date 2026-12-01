@@ -200,7 +200,6 @@ export const BOOT_MIN_MS = 2300;
 /** Router for the in-match screens. */
 export function GameScreen() {
   const pub = useStore((s) => s.match.public);
-  const resultJournal = useStore(s => s.match.result?.botOpsExport);
   const hasResult = useStore((s) => !!s.match.result);
   useEffect(() => net.on('m.botOpsExport', ({ log }) => downloadJournal(log)), []);
   const ended = useStore((s) => !!s.room && !s.room.inMatch && !!s.match.public);
@@ -258,7 +257,7 @@ export function GameScreen() {
   else if (mode === 'draft' || held) body = html`<${BandDraftScreen} held=${held} />`;
   else { body = html`<${MatchScreen} />`; usesField = true; }
   return html`${body}
-    ${usesField ? null : html`<${JournalControls} floating=${true} log=${resultJournal} />`}
+    ${usesField || hasResult || mode === 'result' ? null : html`<${JournalControls} location="overlay" />`}
     ${voteRoom && (hasResult || mode === 'result') ? html`<${VersionVote} room=${voteRoom} class="vervote--float" />` : null}
     ${(away || autoplay) && !hasResult && mode !== 'result' && !ended ? html`<${AwayOverlay} />` : null}
     ${ended && !hasResult && mode !== 'result' ? html`<${MatchEnded} />` : null}
@@ -2245,6 +2244,7 @@ function MatchScreen() {
         <button type="button" class="gm__gear" aria-label=${t('设置')} title=${t('设置')} onClick=${() => setSettingsOpen(true)}><${GIcon} name="gear" /></button>
         <button type="button" class="gm__gear gm__guide" aria-label=${t('玩法说明')} title=${t('玩法说明')} onClick=${() => openGuide(0)}><${Icon} name="book" /></button>
         <${FullscreenButton} class="gm__gear gm__fs" />
+        <${JournalControls} />
       </div>
 
       ${drawer ? html`<${EnemyDrawer} tab=${drawer} onTab=${setDrawer} pub=${pub} priv=${priv} onClose=${() => setDrawer(null)}
