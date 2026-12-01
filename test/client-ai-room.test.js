@@ -94,6 +94,9 @@ test('four AI allow ordinary joins as spectators and wait for both round control
   await send(host, 'room.setBotForecast', { on: false });
   await send(host, 'room.start');
   assert.equal((await host.request({ t: 'g.spectatorReady', round: 1, on: true })).t, 'error');
+  const placement = { mode: 'heuristic', selected: 0, candidateCount: 1, units: [[1, 'chess_example']],
+    candidates: [{ index: 0, positions: [[1, 9, 6, 'RIGHT']], picks: [[1, 'safety', 1, 2]], result: null }] };
+  let rejectedMove = false;
   const data = getVersionData(DEFAULT_VERSION);
   const alternate = Object.entries(data.chess).flatMap(([id, unit]) => {
     if (unit.isGolden || unit.visible === false || unit.isHidden || unit.isDiy || (unit.baseId && unit.baseId !== id)) return [];
@@ -135,7 +138,10 @@ test('four AI allow ordinary joins as spectators and wait for both round control
       if (!prepActed) {
         if (refreshes > refreshedShops.length) refreshedShops.push(observation.own);
         assert.equal((await second.request({ t: 'g.aiAction', seat, id: observation.id, action: { t: 'g.ready', ready: true } })).t, 'error');
-        if (refreshes < 2 && observation.own.funds >= observation.own.shop.refreshPrice) {
+        if (!rejectedMove) {
+          rejectedMove = true;
+          action = { t: 'g.move', uid: 2 ** 31, to: { area: 'hand', idx: 0 } };
+        } else if (refreshes < 2 && observation.own.funds >= observation.own.shop.refreshPrice) {
           action = { t: 'g.refresh' };
           refreshes += 1;
         } else if (!bought) {
@@ -150,7 +156,11 @@ test('four AI allow ordinary joins as spectators and wait for both round control
         }
       }
     }
-    await send(host, 'g.aiAction', { seat, id: observation.id, action });
+    if (action?.t === 'g.ready') {
+      const invalid = await host.request({ t: 'g.aiAction', seat, id: observation.id, action, placement: { ...placement, funds: 100 } });
+      assert.equal(invalid.t, 'error');
+    }
+    await send(host, 'g.aiAction', { seat, id: observation.id, action, ...(action?.t === 'g.ready' && { placement }) });
     assert.equal((await host.request({ t: 'g.aiAction', seat, id: observation.id, action })).t, 'error');
   }
   assert.equal(prepActed, true);
@@ -166,6 +176,12 @@ test('four AI allow ordinary joins as spectators and wait for both round control
   assert.equal(log.partial, true);
   assert.equal(log.seats[0].clientStrategy.name, 'Example');
   assert.ok(log.rounds.flatMap(r => r.events).some(e => e.kind === 'enemyPreview' && e.enemies.some(enemy => enemy.count > 0)));
+  const review = log.rounds[0].events.find(e => e.kind === 'placementDecision');
+  assert.deepEqual(review.diagnostic, placement);
+  assert.equal(review.forecastEnabled, false);
+  assert.ok(review.stageId && review.field === 'normal');
+  assert.ok(log.rounds[0].events.some(e => e.kind === 'rejectedMove' && e.action.uid === 2 ** 31 && e.error));
+  assert.ok(wait.botOps.events.every(e => e.kind !== 'placementDecision' && e.kind !== 'rejectedMove'));
   const shopEvents = log.rounds.flatMap(r => r.events).filter(e => e.actor === 'client-ai' && e.kind === 'refresh');
   assert.equal(shopEvents.length, 2);
   for (const [i, event] of shopEvents.entries()) {
@@ -242,7 +258,7 @@ test('AI pacing preserves decision time and respects the phase cutoff', () => {
       publicView: () => ({}), deployFieldOf: () => 'normal', alivePlayers: () => [bot],
       later: (ms, fn) => sched.setTimeout(fn, ms), cancel: h => sched.clearTimeout(h),
       sendTo: (_playerId, frame) => frames.push(frame),
-      journal: { interval, record: (_bot, record) => fallbacks.push(record.reason) },
+      journal: { interval, placement() {}, record: (_bot, record) => fallbacks.push(record.reason) },
       _handleSeatIntent: (_bot, action) => { handled.push(action.t); return { ok: true }; },
     };
     const operator = 'operator';

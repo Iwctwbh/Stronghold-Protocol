@@ -1,7 +1,7 @@
 // Normative message catalogue (DESIGN §8). Used by server (validation) and client (building requests).
 // Every client→server message is `{ t, rid?, ...fields }`. Unknown `t` or invalid fields ⇒ ERR.BAD_MSG.
 
-import { ROOM_BOTS, LOG_INTERVALS } from './roomAi.js';
+import { ROOM_BOTS, LOG_INTERVALS, isPlacementDiagnostic } from './roomAi.js';
 import { DIFFICULTIES, NAME_MAX_LEN, ROOM_CODE_LEN, MAX_SEATS, EMOTES, GEO, REHEARSAL_MAX_CANDIDATES } from './constants.js';
 import { isDroppableChess } from './standIn.js';
 import { diySlotIds, validateDiyPicks } from './diy.js';
@@ -652,7 +652,8 @@ export const C2S = {
   // spectator seat follows from then on (Match.watchPref; community report of 2026-10-06, item 56)
   'g.spectatorReady': { round: v => isInt(v, 1, 2 ** 31), on: isBool },
   'g.botOpsExport': {},
-  'g.aiAction': { seat: v => isInt(v, 0, 3), id: isId, action: v => v === null || isPlain(v) },
+  'g.aiAction': { seat: v => isInt(v, 0, 3), id: isId, action: v => v === null || isPlain(v),
+    placement: isPlacementDiagnostic, $optional: ['placement'] },
   'g.watch': { fieldId: (v) => isStr(v, 32), playerId: isId, $optional: ['playerId'] },
   // 同盟盟约速查浮窗（public/js/ui/teamPanel.js）：展开 / 收起。`true` 订阅当前回合与阶段，并用 m.peek 回
   // 除自己外所有座位的名册——状态通道，独立于 g.watch 的战场流（不含战况，始终可用）

@@ -15,6 +15,14 @@
 
 经房主分配且运行者确认后，运行策略的客户端会收到被委托 AI 席位的可见数据，包含该席位的私有商店和手牌。合法但质量较差的操作会照常执行。
 
+## 站位复盘日志
+
+策略可选实现 `decide.placementDiagnostic = () => report`。Worker 在策略提交整备 `g.ready` 时读取报告。报告只进导出与服务端归档。服务端照常校验动作，记录只用于复盘，由提交方自报。
+
+报告结构为 `{ mode, selected, candidateCount, units, candidates }`。模式为 `heuristic`、`visible-wave`、`visible-boss`、`insufficient-candidates`、`forecast-not-run`、`package-budget`、`package-error` 或 `package-fallback`。`selected` 是候选索引。若选择在后续复核生成的额外阵型或没有阵型，使用 `null`。`forecast-not-run` 表示策略生成了候选但没有执行该次预演。
+
+`units` 提供最多 32 组 `[uid, id]`，用于识别候选阵容中没有最终上场的干员。每个候选为 `{ index, positions, picks, result }`，最多六个。`positions` 为 `[uid, row, col, dir]`，`picks` 为 `[uid, rule, score, bestRawScore]`。每组最多 24 条。`rule` 为 `boss-reach`、`safety`、`safety-fallback`、`high-ground`、`on-route` 或 `score`。同时记录该次逐人搜索的原始最高分，以便查出是哪条优先规则改变了排序。`result` 为 `{ leaks, kills, time, cleared, layers, bossDamage }` 或 `null`。其中时间为秒，层数为预演新增层数。没跑完的候选可以用 `null`。候选经过调整后如无原始逐人分数，`picks` 可为空。服务端校验固定字段和数量，旧策略可以省略报告。
+
 ## 观察和动作
 
 `observation.v` 为 `sp-aibot/1`，另含 `id`、`strategy`、`context`、`public` 和 `own`。同一窗口的后续观察可带 `feedback: { ok: true }` 或 `{ error }`。
