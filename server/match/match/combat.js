@@ -8,7 +8,7 @@ import { deriveSeed } from '../../sim/rng.js';
 import { withBounties } from '../waves.js';
 import { planUnite } from '../unite.js';
 import { FieldRunner, DeadBattle } from '../fields.js';
-import { DELAYS } from './common.js';
+import { DELAYS, applyTempLayers } from './common.js';
 import { previewPlayer } from '../preview.js';
 import { morphBattleOpt } from '../../../shared/plugins/rules.js';
 import { reconcileCommandChests } from '../bandCommands.js';
@@ -156,6 +156,9 @@ export class MatchCombat {
         const ps = this.players.get(pid);
         if (ps) {
           reconcileCommandChests(ps, pp);
+          applyTempLayers(this.gd, ps, pp);
+          ps.dirty();
+
           this.journal.combat(ps, f.fieldId, res, pp);
         }
         const gains = pp && pp.layerGains && typeof pp.layerGains === 'object' ? pp.layerGains : null;
