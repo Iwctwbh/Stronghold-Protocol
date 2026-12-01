@@ -9,6 +9,7 @@ const maxRounds = 64;
 const maxReplayBytes = 2 * 1024 * 1024;
 const maxReplayFields = 160;
 const humanSeatEvents = new WeakSet();
+const exportOnly = new Set(['placementDecision', 'rejectedMove']);
 
 function omitPrivateShop({ funds, slots, ...event }) {
   void funds;
@@ -100,7 +101,7 @@ export class MatchJournal {
       this.dropped += this.rounds.get(oldest).length;
       this.rounds.delete(oldest);
     }
-    if (ps.isBot && details.actor !== 'human' && details.kind !== 'combat') this.match.markPublic();
+    if (ps.isBot && details.actor !== 'human' && details.kind !== 'combat' && !exportOnly.has(details.kind)) this.match.markPublic();
     return event;
   }
 
@@ -108,10 +109,21 @@ export class MatchJournal {
     const m = this.match;
     const enemies = m.nextEnemiesFor(ps);
     if (!enemies.length) return;
-    const signature = JSON.stringify([m.round, enemies]);
+    const stageId = m.stageId;
+    const field = m.deployFieldOf(ps);
+    const signature = JSON.stringify([m.round, stageId, field, enemies]);
     if (this.previews.get(ps.seat) === signature) return;
     this.previews.set(ps.seat, signature);
-    this.record(ps, { actor: 'system', kind: 'enemyPreview', enemies });
+    this.record(ps, { actor: 'system', kind: 'enemyPreview', stageId, field, enemies });
+  }
+
+  placement(ps, meta, diagnostic, at) {
+    this.record(ps, { ...meta, kind: 'placementDecision', stageId: at.stageId, field: at.field,
+      forecastEnabled: this.match.opts.botForecast !== false, diagnostic }, at);
+  }
+
+  rejectedMove(ps, meta, action, error) {
+    this.record(ps, { ...meta, kind: 'rejectedMove', action: input(action), error });
   }
 
   battle(spec) {
@@ -155,7 +167,7 @@ export class MatchJournal {
     const rounds = Array.from(this.rounds, ([r, events]) => ({ round: r, events })).sort((a, b) => a.round - b.round);
     const current = this.rounds.get(round) ?? [];
     if (live) {
-      const publicEvents = events => events.filter(e => !humanSeatEvents.has(e) && e.actor !== 'human' && e.kind !== 'combat').map(({ action, at, ...event }) => {
+      const publicEvents = events => events.filter(e => !humanSeatEvents.has(e) && e.actor !== 'human' && e.kind !== 'combat' && !exportOnly.has(e.kind)).map(({ action, at, ...event }) => {
         void at;
         return action?.t === 'g.move' && action.to ? { ...event, to: action.to, ...(action.dir && { dir: action.dir }) } : event;
       });

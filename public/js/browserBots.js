@@ -71,8 +71,8 @@ export function attachBrowserBots(net) {
     current.worker.terminate();
     slots.delete(seat);
   };
-  function reply(seat, id, action) {
-    void net.request('g.aiAction', { seat, id, action }).catch(() => {});
+  function reply(seat, id, action, placement) {
+    void net.request('g.aiAction', { seat, id, action, ...(placement && { placement }) }).catch(() => {});
   }
   function queue(current) {
     if (!current.ready) return;
@@ -109,7 +109,7 @@ export function attachBrowserBots(net) {
         if (data.ready) { local.ready = true; queue(local); return; }
         if (!data.error && data.id !== local.observation.id) return;
         clearTimeout(local.timer);
-        reply(seat, local.observation.id, data.error ? null : data.action);
+        reply(seat, local.observation.id, data.error ? null : data.action, data.error ? undefined : data.placement);
         if (data.error) stop(seat);
       };
       local.worker.onerror = () => { reply(seat, local.observation.id, null); stop(seat); };

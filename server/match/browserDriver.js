@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ERR } from '../../shared/constants.js';
 import { C2S, validateC2S } from '../../shared/protocol.js';
-import { AI_API } from '../../shared/roomAi.js';
+import { AI_API, isPlacementDiagnostic } from '../../shared/roomAi.js';
 import { DEFAULT_VERSION } from '../../shared/versions.js';
 import { bountyCard } from './choices.js';
 
@@ -99,7 +99,7 @@ export class BrowserBotDriver {
       observation: observation(this.match, window, feedback, this.results.get(seat)) });
   }
 
-  receive(playerId, { seat, id, action }) {
+  receive(playerId, { seat, id, action, placement }) {
     const window = this.windows.get(seat);
     const m = this.match;
     if (!window || window.playerId !== playerId || window.request !== id || this.unavailable.has(playerId)) return { error: ERR.BAD_TARGET };
@@ -111,8 +111,17 @@ export class BrowserBotDriver {
     if (action === null) { this.finish(window, 'yield'); return ok; }
     window.remaining -= 1;
     const metadata = { actor: 'client-ai', operatorId: playerId, build: window.bundle.build, strategy: window.bundle.id };
-    const result = commandAllowed(window.decision.kind, action)
-      ? m._handleSeatIntent(window.bot, action, metadata) : { error: ERR.BAD_MSG };
+    const at = { round: m.round, phase: m.phase, time: m.sched.now(), stageId: m.stageId,
+      field: window.decision.kind === 'prep' ? m.deployFieldOf(window.bot) : null };
+    const allowed = commandAllowed(window.decision.kind, action);
+    const result = allowed ? m._handleSeatIntent(window.bot, action, metadata) : { error: ERR.BAD_MSG };
+    if (window.decision.kind === 'prep' && allowed && window.bot.isBot) {
+      if (action.t === 'g.ready' && !result.error) {
+        m.journal.placement(window.bot, metadata, isPlacementDiagnostic(placement) ? placement : null, at);
+      } else if (action.t === 'g.move' && result.error) {
+        m.journal.rejectedMove(window.bot, metadata, action, result.error);
+      }
+    }
     if (window.decision.complete() || !window.decision.valid()) this.finish(window);
     else if (!window.remaining) this.finish(window, 'limit');
     else {
