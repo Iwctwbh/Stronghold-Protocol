@@ -116,6 +116,7 @@ export class MatchPhases {
   maybeEndInfo() {
     if (this.phase !== PHASE.INFO_CHECK || this.setupVote || this._infoAdvanceTimer) return;
     if (this.bondChoice?.picked === null && [...(this.browserBots?.windows.values() ?? [])].some(w => w.decision.kind === 'briefing')) return;
+    if (this.browserBots?.startLoadouts()) return;
     if (this.order.every((p) => p.isBot || p.left || p.infoReady)) {
       this.setDeadline(0);
       this._infoAdvanceTimer = this.later(0, () => {

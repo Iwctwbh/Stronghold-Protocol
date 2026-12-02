@@ -39,6 +39,7 @@
 | `context.kind` | 允许动作 |
 | --- | --- |
 | `briefing` | `g.bondGroup` |
+| `loadout` | `g.aiLoadout` |
 | `recruit` | `g.diyBring` |
 | `band` | `g.band`、`g.bandSkip`、`g.bandFocus` |
 | `card` | `g.choice` |
@@ -46,3 +47,9 @@
 | `prep` | `g.buy`、`g.sell`、`g.move`、`g.refresh`、`g.freeze`、`g.levelUp`、`g.equip`、`g.unequip`、`g.art`、`g.destroy`、`g.reward`、`g.choice`、`g.command`、`g.commandChoice`、`g.ready`（仅 `true`） |
 
 动作载荷与[协议校验表](../shared/protocol.js)一致，直接返回含 `t` 的对象，不带 `rid`。例如冻结是 `{ t: 'g.freeze' }`；刷新成功后下次观察的 `own.shop` 为刷新后的内容。动作被拒仍需处理服务器返回的 `feedback.error`。
+
+### 开局为普通干员选技能
+
+简报阶段会给受委托的每个 AI 席位一个 `loadout` 窗口。如有委托 AI 决定共享盟约分组，此窗口在分组确定后开放。策略可以提交例如 `{ t: 'g.aiLoadout', entries: { [baseChessId]: { skill: 1 } } }`。技能索引从 0 开始，`1` 表示二技能。使用游戏数据里可选的普通棋子 ID，以及同时适用于普通和精锐形态的技能索引。
+
+成功提交一次后结束窗口，整备开始前可在本席观察的 `own.loadout` 中读取选择。省略的干员走游戏默认技能。返回 `null` 或超时则沿用当前配置。该动作仅限开局简报，且仅接受技能字段。自选干员仍由选中的助战槽位决定技能。

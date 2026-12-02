@@ -77,7 +77,7 @@
 //     Art's range (画卷 1-1: its tile + the tile in front).
 //   * Operator loadout (DESIGN §16): the human's checked `seat.loadout` ({ [baseChessId]: { skill, module } }, entries
 //     equal to the defaults dropped) is re-checked against this match's data (shared/protocol.js checkLoadout; a
-//     mismatch falls back to the defaults) and kept frozen; bots always use the defaults. Match.setLoadout may replace
+//     mismatch falls back to the defaults) and kept frozen; delegated bots can choose skills during the briefing. Match.setLoadout may replace
 //     it during INFO_CHECK only. battleInput() resolves every chess unit to `skillIndex` + `moduleId` (resolveLoadout:
 //     normal chess → moduleId null, elite → uniEquipId | 'none'); m.private exposes `loadout`.
 //   * 潜能 / 练度 (0.2.2, the owner's decision of 2026-10-08 「调配干员里自己设置吧，默认满潜满加成」): the human's checked

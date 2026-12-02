@@ -606,6 +606,8 @@ export const C2S = {
 
   // match
   'g.bondGroup': { idx: (v) => isInt(v, 0, 1), setupRevision: (v) => isInt(v, 0, 2 ** 31) },
+  'g.aiLoadout': { entries: (v) => isLoadoutEntries(v) && Object.values(v).every(entry =>
+    Object.keys(entry).length === 1 && Object.hasOwn(entry, 'skill')) },
   'g.infoReady': { setupRevision: (v) => isInt(v, 0, 2 ** 31), $optional: ['setupRevision'] },
   'g.rerollVote': { voteId: (v) => isInt(v, 1, 2 ** 31), agree: isBool },
   'g.band': { bandId: isId },
