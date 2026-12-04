@@ -1386,11 +1386,11 @@
 .gm-ai-journal {
   position: fixed; z-index: 42; color: #e8f4ef; background: #12211ff5;
   border: 1px solid #536b63; border-radius: 6px; box-shadow: 0 5px 20px #0007;
-  font-size: 12px; line-height: 1.4;
+  font-size: max(calc(.16 * var(--t)), 12px); line-height: 1.4;
 }
 .gm-ai-journal { top: 22%; right: 16px; width: min(300px, calc(100vw - 24px)); overflow: hidden; }
 .gm-ai-journal header { cursor: grab; touch-action: none; padding: 9px 12px; color: #9eb8ad; background: #1a302b; }
-.gm-ai-journal header strong { display: block; color: #fff; font-size: 15px; margin-block: 2px; }
+.gm-ai-journal header strong { display: block; color: #fff; font-size: max(calc(.2 * var(--t)), 15px); margin-block: 2px; }
 .gm-journal-strategy { display: block; color: #a1e2cb; overflow-wrap: anywhere; }
 .gm-ai-journal nav { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 10px; }
 .gm-ai-journal nav { border-bottom: 1px solid #354a43; }
@@ -1399,7 +1399,7 @@
 .gm-journal-control { position: relative; }
 .gm-journal-control--overlay, .gm-journal-control--settlement {
   position: absolute; z-index: 42; left: max(.24rem, env(safe-area-inset-left));
-  bottom: max(.24rem, env(safe-area-inset-bottom)); color: #e8f4ef; font-size: 12px;
+  bottom: max(.24rem, env(safe-area-inset-bottom)); color: #e8f4ef; font-size: max(calc(.16 * var(--t)), 12px);
 }
 .gm-journal-control__action { display: flex; align-items: center; gap: 6px; }
 .gm-journal-control [role="status"] {
@@ -1426,7 +1426,7 @@
 .gm-ai-journal .gm-journal-resize {
   position: absolute; bottom: 1px; left: 1px; display: grid; place-items: center;
   width: 26px; min-height: 26px; padding: 0; border: 0; background: transparent;
-  color: #a1c6b9; font-size: 15px; cursor: nesw-resize; touch-action: none;
+  color: #a1c6b9; font-size: max(calc(.2 * var(--t)), 15px); cursor: nesw-resize; touch-action: none;
 }
 
 .gm-journal-enemies { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; color: #bcd1ca; }

@@ -19,7 +19,7 @@ const setupOf = (pub) => ({ stageId: pub.stageId, bossId: pub.bossId, hiddenBoss
 
 test('real four-player sockets: any seat proposes, unanimous sync, reconnect and stale requests', { timeout: 15000 }, async (t) => {
   const errors = [];
-  const srv = await startServer({ port: 0, host: '127.0.0.1', seedFn: () => 123,
+  const srv = await startServer({ port: 0, host: '127.0.0.1', seedFn: () => 123, playerDecisionTimeScale: 1,
     log: { info() {}, warn() {}, debug() {}, error: (...args) => errors.push(args.map(String).join(' ')) } });
   const clients = [];
   t.after(async () => {
