@@ -791,6 +791,8 @@ describe('websocket lobby', () => {
     const s1 = await pool.player('Watcher1');
     await expectOk(s1, { t: 'room.spectate', code: st.code.toLowerCase() });
     const v1 = await s1.waitFor('room.state', (s) => s.spectators.some((x) => x.playerId === s1.id));
+    assert.equal(v1.maxSpectators, undefined, 'the default seat count is left out of room.state (the client uses MAX_SPECTATORS)');
+    assert.equal(s1.welcome.maxSpectators, undefined, 'and out of the welcome');
     assert.deepEqual(v1.spectators, [{ playerId: s1.id, name: 'Watcher1', connected: true }]);
     assert.ok(!v1.seats.some((x) => x && x.playerId === s1.id), 'never in a player seat');
     await host.waitFor('room.state', (s) => s.spectators.length === 1);
@@ -859,6 +861,29 @@ describe('websocket lobby', () => {
     await expectOk(lone, { t: 'room.leave' });
     assert.equal((await s4.waitFor('room.closed')).reason, 'empty');
     await expectError(s4, { t: 'room.spectate', code: loneSt.code }, ERR.ROOM_NOT_FOUND);
+  });
+
+  test('the legacy spectator cap option does not limit this fork observer list', async () => {
+    const wide = await startServer({ port: 0, host: '127.0.0.1', quiet: true, maxSpectators: 4, MatchClass: Match });
+    const widePool = clientPool(() => `ws://127.0.0.1:${wide.port}/ws`);
+    try {
+      const host = await widePool.player('Host');
+      assert.equal(host.welcome.maxSpectators, undefined);
+      const st = await createRoom(host);
+      assert.equal(st.maxSpectators, undefined);
+      for (let i = 0; i < 5; i++) {
+        const watcher = await widePool.player(`Watcher${i}`);
+        await expectOk(watcher, { t: 'room.spectate', code: st.code });
+        // The seat broadcast waits on AI-handover reconcile, so the watcher's own room.state is the signal it landed.
+        await watcher.waitFor('room.state', (s) => s.spectators.some((x) => x.playerId === watcher.id), 8000);
+      }
+      const all = await host.waitFor('room.state', (s) => s.spectators.length === 5, 8000);
+      assert.equal(all.spectators.length, 5);
+      assert.equal(all.maxSpectators, undefined);
+    } finally {
+      await widePool.closeAll();
+      await wide.close();
+    }
   });
 
   test('spectators during a match: broadcasts but no private view, join mid-match, only watching, reconnect gets the seat back', async () => {
@@ -1207,6 +1232,7 @@ describe('websocket lobby', () => {
         assert.equal(sess.roomCode, room.code);
       }
       // Spectators do not occupy a player seat.
+      // Spectators do not occupy a player seat; this fork does not cap the observer list.
       if (room.mode === 'solo') assert.equal(room.spectators.length, 0, 'no spectator seat in a solo room');
       for (const sp of room.spectators) {
         assert.ok(!seen.has(sp.playerId), 'a spectator is seated (or spectating) twice');

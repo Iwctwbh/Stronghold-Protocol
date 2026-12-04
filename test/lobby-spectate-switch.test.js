@@ -6,14 +6,14 @@ import { StubMatch } from '../server/match/StubMatch.js';
 import { getData } from '../server/data.js';
 import { ERR } from '../shared/constants.js';
 import { describeError } from '../public/js/ui/toasts.js';
-import { spectateSwitchReason } from '../public/js/screens/room.js';
+import { spectateSwitchReason, spectatorStripCompact } from '../public/js/screens/room.js';
 
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 const ok = (r) => assert.deepEqual(r, { ok: true });
 
-function setup(t, mode = 'coop') {
+function setup(t, mode = 'coop', options = {}) {
   const registry = new SessionRegistry();
-  const lobby = new Lobby({ registry, getData, MatchClass: StubMatch, log: quiet });
+  const lobby = new Lobby({ registry, getData, MatchClass: StubMatch, log: quiet, options });
   t.after(() => lobby.shutdown());
   const frames = new Map();
   const player = (name) => {
@@ -117,6 +117,23 @@ test('a running match refuses a role change, retaining the original participant'
   assert.equal(room.spectators.length, 0);
 });
 
+test('a player who left the running match cannot come back as a spectator of it (no ghost spectator entries)', (t) => {
+  const { lobby, room, host, join, player } = setup(t);
+  const guest = join('Guest');
+  ok(lobby.ready(guest, { ready: true }));
+  ok(lobby.start(host));
+  ok(lobby.leave(guest));
+  assert.equal(room.seatOf(guest.playerId)?.left, true, 'the departed seat stays until the match ends');
+  for (let i = 0; i < 3; i++) {
+    const r = lobby.spectate(guest, { code: room.code });
+    assert.equal(r.error, ERR.ROOM_STARTED);
+    assert.equal(r.detail, 'you left this match');
+  }
+  assert.equal(room.spectators.length, 0, 'no entry, so no spectator seat is taken');
+  ok(lobby.spectate(player('Watcher'), { code: room.code }));
+  assert.equal(room.spectators.length, 1);
+});
+
 test('solo rooms still have no spectator seats', (t) => {
   const { lobby, room, host } = setup(t, 'solo');
   const refused = lobby.spectate(host, { code: room.code });
@@ -126,7 +143,28 @@ test('solo rooms still have no spectator seats', (t) => {
   assert.ok(room.seatOf(host.playerId));
 });
 
-test('the spectate button only locks the player role once a match starts', () => {
-  assert.equal(spectateSwitchReason({ mode: 'coop', inMatch: false }), '');
-  assert.equal(spectateSwitchReason({ mode: 'coop', inMatch: true }), '模拟已开始');
+test('the spectate button requires another connected human and locks once a match starts', () => {
+  const seat = (id, connected) => ({ playerId: id, isBot: false, connected, ready: false });
+  const facts = (humans, spectators = []) => ({ humans, spectators, mine: humans[0] });
+  const room = { mode: 'coop', inMatch: false, hostId: 'h' };
+  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', false)]), 'h'), '至少保留一名参赛博士');
+  assert.equal(spectateSwitchReason(room, facts([seat('h', true)]), 'h'), '至少保留一名参赛博士');
+  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', true)]), 'h'), '');
+  assert.equal(spectateSwitchReason({ ...room, inMatch: true }, facts([seat('h', true), seat('g', true)]), 'h'), '模拟已开始');
+  assert.equal(describeError({ code: ERR.NOT_READY, detail: 'at least one player must remain seated' }), '至少保留一名参赛博士');
+  assert.equal(describeError({ code: ERR.ROOM_FULL, detail: 'solo room' }), '房间已满');
+  assert.equal(describeError({ code: ERR.NOT_READY }), '仍有玩家未就绪');
+  assert.equal(describeError({ code: ERR.ROOM_FULL }), '房间已满');
+  assert.equal(spectatorStripCompact(0), false);
+  assert.equal(spectatorStripCompact(3), false);
+  assert.equal(spectatorStripCompact(4), true);
+});
+
+test('the spectator list is uncapped and ignores the legacy maxSpectators option', (t) => {
+  const { lobby, room, player } = setup(t, 'coop', { maxSpectators: 4 });
+  assert.equal(room.maxSpectators, undefined);
+  assert.equal(room.toState().maxSpectators, undefined);
+  assert.equal(lobby.welcomeInfo().maxSpectators, undefined);
+  for (let i = 0; i < 8; i++) ok(lobby.spectate(player(`Watcher${i}`), { code: room.code }));
+  assert.equal(room.spectators.length, 8);
 });
