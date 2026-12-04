@@ -33,6 +33,7 @@
 import { tileAtlas, fxAtlas, rng, groundTexture } from './textures.js';
 import { GLYPH, TILEKEY_GLYPH, TILE_H, COLORS, ORIGINIUM } from './style.js';
 import { parsePenRect, PEN_RECT } from './pen.js';
+import { pickPropBox } from './pick.js';
 
 /**
  * Depth-sort key (unit layer zIndex) of block row `row`: the row's far edge. Units use
@@ -201,7 +202,7 @@ function variantMat(t) {
 }
 
 /** Device roles we draw, and whether they stand on the tile as a 3D prop. */
-const DEVICE_ROLES = new Set(['crate', 'platform', 'mound', 'blower', 'turret', 'waterPlatform', 'bush', 'sealedFloor']);
+const DEVICE_ROLES = new Set(['crate', 'platform', 'mound', 'blower', 'turret', 'waterPlatform', 'bush', 'sealedFloor', 'cannon']);
 /** Textured box props: role → { size (tiles), height, top / side materials }. */
 export const DEVICE_BOX = Object.freeze({
   crate: { size: 0.84, height: 0.74, top: 'crateTop', side: 'crateSide' },
@@ -210,11 +211,13 @@ export const DEVICE_BOX = Object.freeze({
   sealedFloor: { size: 0.92, height: 0.05, top: 'sealed', side: 'forbidSide' },
   blower: { size: 0.86, height: 0.28, top: 'blowerTop', side: 'forbidSide' },
   turret: { size: 0.72, height: 0.34, top: 'turretTop', side: 'forbidSide' },
+  cannon: { cannon: true, size: 0.55, height: 0.62, top: 'turretTop', side: 'forbidSide' },
 });
 /** Box prop of a battle device unit by its defId (sim `spawnDevice`: stage device keys). */
 export function deviceBoxOf(defId) {
   const k = String(defId || '');
   if (k.includes('accrate') || k.includes('crate')) return DEVICE_BOX.crate;
+  if (k.includes('cnnon')) return DEVICE_BOX.cannon;
   if (k.includes('aclasert') || k.includes('turret')) return DEVICE_BOX.turret;
   if (k.includes('achplat') || k.includes('plat')) return DEVICE_BOX.platform;
   if (k.includes('blower')) return DEVICE_BOX.blower;
@@ -386,6 +389,13 @@ export class TileField {
   }
 
   // ---- geometry ------------------------------------------------------------------------------------------
+
+  pickPrepCannon(cam, x, y, ground) {
+    const { size, height } = DEVICE_BOX.cannon;
+    return this.devBoxes.find(({ role, visible, row, col }) => role === 'cannon' && visible
+      && ((ground?.row === row && ground?.col === col)
+        || pickPropBox(cam, x, y, { row, col, z: this.tile(row, col).h, size, height }))) || null;
+  }
 
   _buildQuads() {
     const uv = this.atlas.uv;
@@ -610,7 +620,7 @@ export class TileField {
   _applyBattleRect() {
     const R = this.battleRect;
     const inside = (d) => !!R && d.row >= R.r0 && d.row <= R.r1 && d.col >= R.c0 && d.col <= R.c1;
-    for (const d of this.devBoxes) d.visible = !(inside(d) && (d.role === 'crate' || d.role === 'turret'));
+    for (const d of this.devBoxes) d.visible = !(R && d.role === 'cannon') && !(inside(d) && (d.role === 'crate' || d.role === 'turret'));
     for (const d of this.devices) { d.visible = true; d.gfx.visible = true; }
   }
 

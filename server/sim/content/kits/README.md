@@ -196,8 +196,9 @@ const b = JSON.parse(readFileSync('data/backups.json', 'utf8')); for (const id o
    `shared/diy.js diyPool` / `validateDiyPicks` with `kitted`) — never register it under a chess or slot id. A version's
    自选 pick whose only hand-written kit is a tier kit borrows it (`ops/ver-diy.js`, `DIY_BORROW_CHARS`) instead of an
    `op-*` file; `PENDING_DIY_KIT_CHARS` is empty after DESIGN §35.22.9 (`node --test test/versions-keying.test.js` checks it).
-4. `node --test test/content/kits_layout.test.js` checks the name, the key (an owned pick), the registry and that every
-   skill of every form is authored under `skills`.
+4. `node --test test/content/kits_layout.test.js` checks the name, the key (an owned pick of `data/backups.json` or of a
+   version `data/versions/*/backups.json`), the registry and that every skill of every form is authored under `skills`
+   (a version-only pick is built with that version's chess and backups).
 
 **The kit contract** (as for a stand-in): `bb` = the blackboard of the picked skill at the slot's rank; `chess` = the
 composed record (`shared/diy.js diyRecordOf`): `skills` (all three at that rank), `talents` with the picked module's
@@ -358,7 +359,10 @@ Each item is a mistake this project already made once. Tick every one for every 
   “生命回复速度”属性，不受治疗加成和禁疗影响」; 分支特性信息 吟游者) is an hpRegen / hpRegenRatio buff on the target, never
   `battle.heal`: 禁疗 and 无法被友方治疗 (`noHeal`) do not stop it and no 治疗加成 scales it (attack/heal.js `mode: 'regen'`).
   Examples: 安洁莉娜 兼职工作, the 吟游者 trait (professions.js `bardRegen`), 调香师, 瑕光 S2, 铃兰 S3, 锡人;
-  `test/content/feedback5-regen.test.js` (GitHub #96 / #137). A per-second 「恢复…生命」 without such a note stays a heal.
+  `test/content/feedback5-regen.test.js` (GitHub #96 / #137). A blackboard key `hp_recovery_per_sec` or
+  `hp_recovery_per_sec_by_max_hp_ratio` is that attribute's own name (PRTS 术语释义), so such a skill or talent raises
+  生命回复速度 whatever its description says (e.g. 宴 S1, 乌有 S1; round 83 audit). Without such a key or note,
+  a per-second 「恢复…生命」 stays a heal.
 
 ## Old references
 
