@@ -868,9 +868,9 @@ describe('websocket lobby', () => {
     const widePool = clientPool(() => `ws://127.0.0.1:${wide.port}/ws`);
     try {
       const host = await widePool.player('Host');
-      assert.equal(host.welcome.maxSpectators, undefined);
+      assert.equal(host.welcome.maxSpectators, 4);
       const st = await createRoom(host);
-      assert.equal(st.maxSpectators, undefined);
+      assert.equal(st.maxSpectators, 4);
       for (let i = 0; i < 5; i++) {
         const watcher = await widePool.player(`Watcher${i}`);
         await expectOk(watcher, { t: 'room.spectate', code: st.code });
@@ -879,7 +879,7 @@ describe('websocket lobby', () => {
       }
       const all = await host.waitFor('room.state', (s) => s.spectators.length === 5, 8000);
       assert.equal(all.spectators.length, 5);
-      assert.equal(all.maxSpectators, undefined);
+      assert.equal(all.maxSpectators, 4);
     } finally {
       await widePool.closeAll();
       await wide.close();

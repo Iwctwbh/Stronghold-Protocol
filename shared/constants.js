@@ -25,6 +25,9 @@ export const MAX_SEATS = 4;
  * A spectator never counts as a player, may not act, and watches like an eliminated player (server/lobby.js spectate,
  * server/match/match/watch.js addSpectator).
  */
+/** Legacy default advertised to old clients. This fork accepts any number of spectators and does not enforce it. */
+export const MAX_SPECTATORS = 2;
+
 /**
  * The most spectator seats one server may offer (SP_MAX_SPECTATORS / lobby option `maxSpectators`).
  * MAX_SPECTATORS stays the default. 0 is not "spectating off".

@@ -162,9 +162,9 @@ test('the spectate button requires another connected human and locks once a matc
 
 test('the spectator list is uncapped and ignores the legacy maxSpectators option', (t) => {
   const { lobby, room, player } = setup(t, 'coop', { maxSpectators: 4 });
-  assert.equal(room.maxSpectators, undefined);
-  assert.equal(room.toState().maxSpectators, undefined);
-  assert.equal(lobby.welcomeInfo().maxSpectators, undefined);
+  assert.equal(room.maxSpectators, 4);
+  assert.equal(room.toState().maxSpectators, 4);
+  assert.equal(lobby.welcomeInfo().maxSpectators, 4);
   for (let i = 0; i < 8; i++) ok(lobby.spectate(player(`Watcher${i}`), { code: room.code }));
   assert.equal(room.spectators.length, 8);
 });
