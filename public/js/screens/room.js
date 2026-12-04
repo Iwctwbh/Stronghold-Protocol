@@ -115,7 +115,8 @@ export function roomFacts(room, myId) {
   const humans = occupied.filter((s) => !s.isBot);
   const mine = occupied.find((s) => s.playerId === myId) || null;
   const isHost = room?.hostId != null && room.hostId === myId;
-  const watcher = room?.spectators?.find(s => s.playerId === myId);
+  const spectators = Array.isArray(room?.spectators) ? room.spectators.filter((s) => s && typeof s === 'object') : [];
+  const watcher = spectators.find(s => s.playerId === myId);
   const aiOnly = room?.mode === 'coop' && occupied.some(s => s.isBot) && humans.length === 0;
   const others = humans.filter((s) => s.playerId !== myId);
   // The host never readies: starting the match is the host's ready (server rule), so the count
@@ -140,7 +141,7 @@ export function roomFacts(room, myId) {
     contentReady,
     myContent: loadsContent ? (mine?.content || watcher?.content || 'loading') : 'ready',
     // spectator seats (never players: not in `humans`, never counted for ready / start)
-    spectators: Array.isArray(room?.spectators) ? room.spectators.filter((s) => s && typeof s === 'object') : [],
+    spectators,
     spectating: isSpectating(room, myId),
   };
 }
@@ -795,7 +796,8 @@ export function RoomScreen() {
   };
 
   // the room wears its version's season look like the lobby (规程: data-season="act3autochess", room.css)
-  return html`<div class=${`screen room-screen rs${coop ? '' : ' rs--solo'}`} data-season=${seasonOf(roomVersion(room))} style=${`--d-color:${room.modeId ? info.color : DIFFICULTY_COLORS[room.difficulty] || 'var(--amber)'}; --n:${facts.seats.length}`}>
+  const aiSpec = !!room.ai && !room.test;
+  return html`<div class=${`screen room-screen rs${coop ? '' : ' rs--solo'}${aiSpec ? ' rs--ai-spec' : ''}`} data-season=${seasonOf(roomVersion(room))} style=${`--d-color:${room.modeId ? info.color : DIFFICULTY_COLORS[room.difficulty] || 'var(--amber)'}; --n:${facts.seats.length}`}>
     <div class="rs__bg" aria-hidden="true"></div>
     <header class="topbar rs-top">
       <div class="topbar__left rs-top__left">

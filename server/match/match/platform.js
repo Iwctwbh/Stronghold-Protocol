@@ -35,6 +35,7 @@ export class MatchPlatform {
    * @returns {{ ok: true } | { error: string, detail?: string }}
    */
   handle(playerId, msg) {
+    if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return fail(ERR.BAD_MSG);
     const ps = this.players.get(playerId) || this.spectators.get(playerId);
     if (!ps || ps.isBot || ps.left) return fail(ERR.NOT_IN_ROOM);
     if (msg.t === 'g.botOpsExport' && !this.disposed) {

@@ -38,8 +38,8 @@
 // `version`, versions.js matchFrameVersion), also on a freshly loaded page that never saw the room.
 
 // Polyfills first (older Safari / Firefox ESR): every module evaluated after this one sees them.
-import { attachBrowserBots } from './browserBots.js';
 import './ui/compat.js';
+import { attachBrowserBots } from './browserBots.js';
 import { ReleaseNotesHost } from './ui/releaseNotes.js';
 import { render } from '../vendor/preact.module.js';
 import { useErrorBoundary } from '../vendor/hooks.module.js';

@@ -782,7 +782,7 @@
      so the bar wraps no second line for it. [ASSUMED] */
   .specbar--empty, .specbar:not(.specbar--ai) [data-testid="room-spectate"] { display: none; }
   .rseat__spectate { display: inline-flex; }
-  .rs:has(.specbar--ai) .rseat__spectate { display: none; }
+  .rs.rs--ai-spec .rseat__spectate { display: none; }
   .specbar--ai { padding-inline: 4px; }
   .specbar--ai .specbar__tools { gap: 6px; }
   .rseat__plus { width: 26px; height: 26px; }
