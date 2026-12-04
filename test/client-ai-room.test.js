@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { startServer } from '../server/index.js';
 import { TestClient } from './helpers/wsClient.js';
 import { DEFAULT_VERSION } from '../shared/versions.js';
+import { getVersionData } from '../server/data.js';
+import { loadoutOptions } from '../shared/protocol.js';
 import { PHASE } from '../shared/constants.js';
 import { BrowserBotDriver } from '../server/match/browserDriver.js';
 import { MatchJournal } from '../server/match/matchJournal.js';
@@ -92,6 +94,16 @@ test('four AI allow ordinary joins as spectators and wait for both round control
   await send(host, 'room.setBotForecast', { on: false });
   await send(host, 'room.start');
   assert.equal((await host.request({ t: 'g.spectatorReady', round: 1, on: true })).t, 'error');
+  const data = getVersionData(DEFAULT_VERSION);
+  const alternate = Object.entries(data.chess).flatMap(([id, unit]) => {
+    if (unit.isGolden || unit.visible === false || unit.isHidden || unit.isDiy || (unit.baseId && unit.baseId !== id)) return [];
+    const options = loadoutOptions(unit, data.chess[unit.goldenId]);
+    const skill = options.skills.find(index => index !== options.defaultSkill);
+    return skill === undefined ? [] : [{ id, skill }];
+  })[0];
+  assert.ok(alternate);
+  let skillAttempts = 0;
+  let triedLateSkill = false;
   let prepActed = false;
   let refreshes = 0;
   const refreshedShops = [];
@@ -106,7 +118,20 @@ test('four AI allow ordinary joins as spectators and wait for both round control
     assert.equal(Object.hasOwn(observation.public, 'hiddenBossId'), false);
     assert.equal(observation.context.forecastEnabled, false);
     let action = null;
+    if (observation.context.kind === 'loadout') {
+      assert.equal(observation.public.phase, PHASE.INFO_CHECK);
+      assert.deepEqual(observation.context.actions, ['g.aiLoadout']);
+      assert.equal((await host.request({ t: 'g.aiLoadout', entries: {} })).t, 'error');
+      if (skillAttempts === 1) assert.ok(observation.feedback?.error);
+      action = { t: 'g.aiLoadout', entries: { [alternate.id]: { skill: skillAttempts++ === 0 ? 9 : alternate.skill } } };
+    }
     if (observation.context.kind === 'prep') {
+      assert.equal(observation.own.loadout?.[alternate.id]?.skill, alternate.skill);
+      if (!triedLateSkill) {
+        triedLateSkill = true;
+        await send(host, 'g.aiAction', { seat, id: observation.id, action: { t: 'g.aiLoadout', entries: {} } });
+        continue;
+      }
       if (!prepActed) {
         if (refreshes > refreshedShops.length) refreshedShops.push(observation.own);
         assert.equal((await second.request({ t: 'g.aiAction', seat, id: observation.id, action: { t: 'g.ready', ready: true } })).t, 'error');
@@ -129,6 +154,7 @@ test('four AI allow ordinary joins as spectators and wait for both round control
     assert.equal((await host.request({ t: 'g.aiAction', seat, id: observation.id, action })).t, 'error');
   }
   assert.equal(prepActed, true);
+  assert.equal(skillAttempts, 2);
   assert.equal(refreshes, 2);
   const wait = await second.waitFor('m.public', m => m.roundReady && m.phase === PHASE.PREP, 10000);
   assert.deepEqual(wait.roundReady.controllers, [who.playerId, secondWho.playerId]);

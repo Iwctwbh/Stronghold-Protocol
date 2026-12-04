@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ERR } from '../../shared/constants.js';
+import { ERR, PHASE } from '../../shared/constants.js';
 import { C2S, validateC2S } from '../../shared/protocol.js';
 import { AI_API } from '../../shared/roomAi.js';
 import { DEFAULT_VERSION } from '../../shared/versions.js';
@@ -7,6 +7,7 @@ import { bountyCard } from './choices.js';
 
 const verbs = {
   briefing: ['g.bondGroup'],
+  loadout: ['g.aiLoadout'],
   recruit: ['g.diyBring'],
   band: ['g.band', 'g.bandSkip', 'g.bandFocus'],
   card: ['g.choice'],
@@ -64,6 +65,7 @@ export class BrowserBotDriver {
     this.windows = new Map();
     this.unavailable = new Set();
     this.results = new Map();
+    this.loadoutRevision = null;
   }
 
   start(bot, decision) {
@@ -84,6 +86,32 @@ export class BrowserBotDriver {
     this.armTimeout(window);
     this.send(window);
     return true;
+  }
+
+  startLoadouts() {
+    const m = this.match;
+    const revision = m.setupRevision;
+    if (this.loadoutRevision !== revision) {
+      this.loadoutRevision = revision;
+      for (const bot of m.order) {
+        let submitted = false;
+        this.start(bot, {
+          kind: 'loadout',
+          valid: () => m.phase === PHASE.INFO_CHECK && m.setupRevision === revision && !submitted,
+          complete: () => submitted,
+          setSkills: entries => {
+            if (m.setupVote) return { error: ERR.WRONG_PHASE };
+            if (!bot.setLoadout(entries, undefined, { delegatedSkills: true })) return { error: ERR.BAD_TARGET };
+            submitted = true;
+            m.markPrivate(bot);
+            return ok;
+          },
+          fallback: () => {},
+          settled: () => m.later(0, () => m.maybeEndInfo()),
+        });
+      }
+    }
+    return [...this.windows.values()].some(w => w.decision.kind === 'loadout' && w.decision.valid());
   }
 
   armTimeout(window) {
@@ -111,8 +139,10 @@ export class BrowserBotDriver {
     if (action === null) { this.finish(window, 'yield'); return ok; }
     window.remaining -= 1;
     const metadata = { actor: 'client-ai', operatorId: playerId, build: window.bundle.build, strategy: window.bundle.id };
-    const result = commandAllowed(window.decision.kind, action)
-      ? m._handleSeatIntent(window.bot, action, metadata) : { error: ERR.BAD_MSG };
+    let result = { error: ERR.BAD_MSG };
+    if (commandAllowed(window.decision.kind, action)) {
+      result = action.t === 'g.aiLoadout' ? window.decision.setSkills(action.entries) : m._handleSeatIntent(window.bot, action, metadata);
+    }
     if (window.decision.complete() || !window.decision.valid()) this.finish(window);
     else if (!window.remaining) this.finish(window, 'limit');
     else {
@@ -143,9 +173,12 @@ export class BrowserBotDriver {
     m.cancel(window.responseTimer);
     m.sendTo(window.playerId, { t: 'm.aiDecisionEnd', seat: window.seat, window: window.id, ...(reason && { reason }) });
     if (reason && !m.ended && !m.disposed && window.decision.valid()) {
-      m.journal.record(window.bot, { actor: 'system', kind: 'clientFallback', reason, strategy: window.bundle.id });
+      if (reason !== 'yield' || window.decision.kind !== 'loadout') {
+        m.journal.record(window.bot, { actor: 'system', kind: 'clientFallback', reason, strategy: window.bundle.id });
+      }
       window.decision.fallback();
     }
+    if (!m.ended && !m.disposed) window.decision.settled?.();
   }
 
   disconnect(playerId) {
