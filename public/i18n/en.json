@@ -914,7 +914,7 @@
   "1–{n} 名博士": "1–{n} Doctors",
   "没有找到密钥 {k} 对应的同盟：请和房主核对密钥（同盟结束后密钥即失效）": "No Alliance found for the key {k}: check it with the host (a key expires when its Alliance ends)",
   "你已经是该同盟的博士：先离开同盟，才能以观战身份进入": "You are already a Doctor in this Alliance: leave it first to enter as a spectator",
-  "以观战者身份进入：不占博士席位，只能观看（每个同盟最多 {MAX_SPECTATORS} 名，模拟进行中也可进入）": "Enter as a spectator: no Doctor seat is taken and you can only watch (up to {MAX_SPECTATORS} per Alliance, also while the simulation runs)",
+  "以观战者身份进入：不占博士席位，只能观看且人数不限，模拟进行中也可进入": "Enter as a spectator: no Doctor seat is taken, spectator count is unlimited, and you can watch while a simulation runs",
   "填入密钥（不会直接加入）": "Fill in the key (does not join yet)",
   "将该博士移出同盟": "Remove this Doctor from the Alliance",
   "移出该博士": "Remove this Doctor",

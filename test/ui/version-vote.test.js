@@ -113,7 +113,7 @@ test('VersionTag: another version\'s name; nothing for 第二期下半 or an unk
 
 test('the room screen: the strip between the 观战席 and the footer, the version pill, the vote blocks 开始模拟, the banner, the invite', () => {
   const src = readFileSync(path.join(ROOT, 'public/js/screens/room.js'), 'utf8');
-  assert.match(src, /<\$\{SpectatorBar\}[^\n]*\/>\n\s*<\$\{VersionVote\} room=\$\{room\} \/>/);
+  assert.match(src, /<\$\{SpectatorBar\}[\s\S]*?\/>\s*<\$\{VersionVote\} room=\$\{room\} \/>/);
   assert.match(src, /data-testid="room-version"/);
   assert.match(src, /disabled=\$\{!facts\.canStart \|\| !online \|\| busy === 'start' \|\| !!vote\}/);
   // gameplay plugins no longer block a proposal on the page: the server checks their manifest versions

@@ -331,7 +331,6 @@ describe('the waiting room\'s text fit (real server, headless Chrome)', { skip: 
       assert.equal(await request(host, 'room.create', { mode: 'coop', difficulty: 'NORMAL' }), 'ok');
       await host.page.waitForSelector('.room-screen .rs-go', { visible: true, timeout: 15000 });
       const code = await host.page.evaluate(() => globalThis.__SP__.store.get().room.code);
-      assert.equal(await host.page.evaluate(() => globalThis.__SP__.store.get().maxSpectators), 8);
       for (let i = 0; i < 8; i++) {
         const c = await TestClient.connect(`ws://127.0.0.1:${wide.port}/ws`);
         specs.push(c);
@@ -341,7 +340,7 @@ describe('the waiting room\'s text fit (real server, headless Chrome)', { skip: 
       }
       await host.page.waitForFunction(() => {
         const room = globalThis.__SP__.store.get().room;
-        return room?.spectators?.length === 8 && room.maxSpectators === 8;
+        return room?.spectators?.length === 8;
       }, { timeout: 10000 });
       const bad = [];
       for (const ts of ['lg', 'xl']) {

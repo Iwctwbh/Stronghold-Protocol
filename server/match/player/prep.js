@@ -70,7 +70,7 @@ export class PlayerPrep {
     } else this.acquireChess(slot.id, { source: 'reward' });
     this._afterSpend(price, 'reward');
     this.recompute();
-    this.m.journal?.effect(this, { kind: 'reward', id: slot.id, item: slot.kind === 'item', source: offer.source ?? null,
+    this.m?.journal?.effect(this, { kind: 'reward', id: slot.id, item: slot.kind === 'item', source: offer.source ?? null,
       level: this.shop.level, price, ...(price > 0 && { funds: this.funds }) });
     return OK;
   }
