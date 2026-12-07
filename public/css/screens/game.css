@@ -766,13 +766,24 @@
 .efftip p { font-size: .15rem; line-height: 1.55; color: var(--text-md); }
 
 /* ---- corner: emote + settings --------------------------------------------------------------------------------- */
-.gm__corner { position: absolute; left: .24rem; bottom: .24rem; display: flex; align-items: flex-end; gap: .1rem; }
+.gm__corner {
+  position: absolute;
+  left: max(.24rem, calc(var(--sa-l, 0px) + .16rem));
+  bottom: max(.24rem, calc(var(--sa-b, 0px) + .16rem));
+  z-index: 4; display: flex; align-items: flex-end; flex-wrap: wrap; gap: .1rem;
+  max-width: calc(100vw - var(--sa-l, 0px) - var(--sa-r, 0px) - .48rem);
+}
 .gm__gear {
-  width: .56rem; height: .56rem; display: grid; place-items: center; background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent);
+  width: .56rem; height: .56rem; display: grid; place-items: center;
+  background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent);
   border: 1px solid var(--line-2); color: var(--text-lo); transition: color var(--t-fast), border-color var(--t-fast);
 }
+.gm__gear { flex: none; box-sizing: border-box; }
 .gm__gear .icon { width: .28rem; height: .28rem; }
 .gm__gear:hover { color: var(--mint-400); border-color: var(--mint-700); }
+
+.gm__journal-export { display: flex; width: auto; min-width: .56rem; padding: 0 .12rem; gap: .07rem; }
+.gm__journal-export span { font-size: max(calc(.14 * var(--t)), 12px); line-height: 1; white-space: nowrap; }
 
 .gm__metrics[aria-expanded="true"] { color: var(--mint-400); border-color: var(--mint-700); background: var(--mint-900); }
 

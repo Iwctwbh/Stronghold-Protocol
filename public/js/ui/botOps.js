@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
 import { t } from '../../../shared/i18n.js';
-import { Button, html } from './components.js';
+import { Button, Icon, html } from './components.js';
 
 function actionLabel(kind) {
   switch (kind) {
@@ -31,6 +31,44 @@ export function botOpRows(events, seat, through) {
     rows.push(row);
   }
   return rows;
+}
+
+/** A replayable, explicitly partial snapshot of the public sanitized operation log. */
+export function botOpsExportSnapshot(log, { exportedAt = new Date(), roomCode = null, version = null } = {}) {
+  const history = Array.isArray(log?.history) ? log.history : [];
+  const round = Number.isSafeInteger(log?.round) && log.round > 0 ? log.round : 1;
+  const events = Array.isArray(log?.events) ? log.events : [];
+  return {
+    schema: 'stronghold-ai-operations-v1',
+    partial: true,
+    exportedAt: exportedAt instanceof Date ? exportedAt.toISOString() : new Date(exportedAt).toISOString(),
+    roomCode: roomCode || null,
+    version: version || null,
+    rounds: [...history, { round, events }],
+  };
+}
+
+export function downloadBotOps(log, meta = {}) {
+  const snapshot = botOpsExportSnapshot(log, meta);
+  const room = /^[A-Z0-9]+$/i.test(snapshot.roomCode || '') ? snapshot.roomCode.toUpperCase() : 'LOCAL';
+  const stamp = snapshot.exportedAt.replace(/[:.]/g, '-');
+  const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `stronghold-ai-operations-${room}-${stamp}-partial.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export function BotOpsExport({ log, roomCode = null, version = null }) {
+  if (!log) return null;
+  const label = t('导出 AI 操作日志');
+  return html`<button type="button" class="gm__gear gm__journal-export" data-testid="journal-export"
+    aria-label=${label} title=${label} onClick=${() => downloadBotOps(log, { roomCode, version })}>
+    <${Icon} name="download" /><span>${label}</span>
+  </button>`;
 }
 
 export function BotOps({ log, gd, player }) {

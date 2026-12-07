@@ -347,6 +347,7 @@
   "返回 (Esc)": "Back (Esc)",
   "导出当前调配（可复制或下载）": "Export the current loadout (copy or download)",
   "导出": "Export",
+  "导出 AI 操作日志": "Export AI operation log",
   "导入调配（粘贴或选择文件）": "Import a loadout (paste or choose a file)",
   "导入": "Import",
   "调配截止": "Loadout Deadline",
