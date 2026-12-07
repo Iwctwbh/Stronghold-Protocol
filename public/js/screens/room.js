@@ -157,16 +157,12 @@ export function spectatorStripCompact(count) {
 /**
  * Why 「转为观战」 is disabled, or '' when a seated player may switch.
  * A running match fixes the roles of its participants.
- * The same predicates as server/lobby.js becomeSpectator: another seated human must be connected
- * (`s.connected`) and a running match refuses on its own. The spectator list itself is uncapped.
+ * Match roles are fixed after the start. Before it, the last human can host from the spectator list.
  * @param {any} room
- * @param {{ humans?: { playerId: any, connected?: boolean }[], spectators?: unknown[] }} facts
- * @param {any} myId
  * @returns {string}
  */
-export function spectateSwitchReason(room, facts, myId) {
+export function spectateSwitchReason(room) {
   if (room?.inMatch) return t('模拟已开始');
-  if (!facts?.humans?.some((s) => s.playerId !== myId && s.connected)) return t('至少保留一名参赛博士');
   return '';
 }
 
@@ -390,7 +386,7 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
     ${!seat.isBot && !isMe && facts.isHost ? html`<button type="button" class="rseat__kick" disabled=${busy === `kick${index}`}
       onClick=${() => onKick(index, seat.name, seat.playerId)} title=${t('将该博士移出同盟')} aria-label=${t('移出该博士')}><${Icon} name="user" /><${Icon} name="close" /></button>` : null}
     ${isMe && coop && onSpectate ? (() => {
-      const why = spectateSwitchReason(room, facts, myId);
+      const why = spectateSwitchReason(room);
       return html`<button type="button" class="rseat__spectate" data-testid="seat-spectate" disabled=${!!why || !!busy}
         onClick=${onSpectate} title=${why || t('转为观战')} aria-label=${t('转为观战')}><${Icon} name="eye" /></button>`;
     })() : null}
@@ -408,7 +404,7 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
  *  More than SPECTATOR_STRIP_INLINE names use SpectatorPill so the strip stays one row (room.css). */
 function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate, gameVersion, aiRequest }) {
   if (room.mode === 'solo') return null;
-  const reason = spectateSwitchReason(room, facts, myId);
+  const reason = spectateSwitchReason(room);
   const compact = spectatorStripCompact(facts.spectators.length);
   const canImport = !!room.ai && !room.test;
   return html`<section class=${`specbar${canImport ? ' specbar--ai' : facts.spectators.length ? '' : ' specbar--empty'}${compact ? ' specbar--compact' : ''}`} aria-label=${t('观战席')}>

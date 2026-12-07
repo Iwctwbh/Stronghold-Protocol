@@ -77,9 +77,8 @@ test('the host becomes a spectator, hands over to a connected human, and does no
   assert.equal(room.seatOf(host.playerId).ready, false);
 });
 
-test('a lone human can move to a spectator slot and fill the room with AI', (t) => {
-  const { lobby, room, host, player } = setup(t);
-  ok(lobby.spectate(player('Friend'), { code: room.code }));
+test('the only human can move to a spectator slot and fill the room with AI', (t) => {
+  const { lobby, room, host } = setup(t);
   ok(lobby.spectate(host, { code: room.code }));
   assert.equal(room.seatOf(host.playerId), null);
   assert.equal(room.hostId, host.playerId);
@@ -143,14 +142,10 @@ test('solo rooms still have no spectator seats', (t) => {
   assert.ok(room.seatOf(host.playerId));
 });
 
-test('the spectate button requires another connected human and locks once a match starts', () => {
-  const seat = (id, connected) => ({ playerId: id, isBot: false, connected, ready: false });
-  const facts = (humans, spectators = []) => ({ humans, spectators, mine: humans[0] });
-  const room = { mode: 'coop', inMatch: false, hostId: 'h' };
-  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', false)]), 'h'), '至少保留一名参赛博士');
-  assert.equal(spectateSwitchReason(room, facts([seat('h', true)]), 'h'), '至少保留一名参赛博士');
-  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', true)]), 'h'), '');
-  assert.equal(spectateSwitchReason({ ...room, inMatch: true }, facts([seat('h', true), seat('g', true)]), 'h'), '模拟已开始');
+test('the last human can switch to spectating before a match starts', () => {
+  const room = { mode: 'coop', inMatch: false, hostId: 'h', seats: [{ playerId: 'h', connected: true }] };
+  assert.equal(spectateSwitchReason(room), '');
+  assert.equal(spectateSwitchReason({ ...room, inMatch: true }), '模拟已开始');
   assert.equal(describeError({ code: ERR.NOT_READY, detail: 'at least one player must remain seated' }), '至少保留一名参赛博士');
   assert.equal(describeError({ code: ERR.ROOM_FULL, detail: 'solo room' }), '房间已满');
   assert.equal(describeError({ code: ERR.NOT_READY }), '仍有玩家未就绪');
