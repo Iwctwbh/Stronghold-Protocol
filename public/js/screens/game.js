@@ -372,7 +372,6 @@ function MatchScreen() {
   const [camKind, setCamKind] = useState('prep');        // kind of the last camera request (data-camera)
   const [replace, setReplace] = useState(null);          // equip-replace dialog: { request, resolve }
   const [pauseBusy, setPauseBusy] = useState(false);
-  const [spectatorReadyBusy, setSpectatorReadyBusy] = useState(false);
   // the leader ranking (ui/leaderRank.js, every version since §37.149). Shown whenever m.public carries leaderTop —
   // spectators included.
   // The 隐藏 choice is this browser's, remembered across reloads.
@@ -1311,8 +1310,18 @@ function MatchScreen() {
   // 「本局不再提醒」 box mutes that reason for the rest of this match (this screen's life: a new match mounts it anew).
   const askingReady = useRef(false);
   const commandAskMuted = useRef(false);
+  const observerReadyPending = useRef(false);
   const toggleReady = useCallback(async (r) => {
     const L = live.current;
+    if (L.spectator) {
+      const gate = L.pub?.roundReady;
+      if (observerReadyPending.current || L.pub?.phase !== PHASE.PREP || !gate || gate.round !== L.pub.round) return;
+      observerReadyPending.current = true;
+      setReadyBusy(true);
+      try { await actions.spectatorReady(gate.round, r); }
+      finally { observerReadyPending.current = false; setReadyBusy(false); }
+      return;
+    }
     const me = Array.isArray(L.pub?.players) ? L.pub.players.find((p) => p && p.playerId === L.myId) : null;
     const autoplay = !!me?.autoplay;
     const funds = r ? readyFundsPrompt(L.priv, { keptBands: data.get('config')?.economy?.leftoverFundsKeptByBands, autoplay }) : null;
@@ -1891,7 +1900,13 @@ function MatchScreen() {
         togglePauseRef.current(!L.paused);
         return;
       }
-      if (L.pub?.phase !== PHASE.PREP || !L.priv) return;
+      if (L.pub?.phase !== PHASE.PREP) return;
+      if (act === 'ready' && L.spectator && L.pub.roundReady?.round === L.pub.round) {
+        e.preventDefault();
+        toggleReady(!L.pub.roundReady.ready.includes(L.myId));
+        return;
+      }
+      if (!L.priv) return;
       e.preventDefault(); // a focused HUD button must not also activate (Space, or any key bound) — see shortcutFor
       if (act === 'ready' && e.target instanceof HTMLElement && e.target.closest('button, [role="button"]')) e.target.blur();
       if (act === 'ready') {
@@ -2131,15 +2146,6 @@ function MatchScreen() {
         live=${liveLpNow} spectator=${spectator}
         spectators=${specFacts.list} myId=${myId} isHost=${specFacts.isHost} onRemoveSpectator=${removeSpectator} room=${modRoom}
         held=${hudIn === 'wait'} />
-      ${spectator && pub?.roundReady?.round ? html`
-        <div class="gm__next-round">
-          <span role="status">${pub.roundReady.ready.length} / ${pub.roundReady.total}</span>
-          <${Button} data-testid="watch-prep-ready" disabled=${spectatorReadyBusy} onClick=${async () => {
-            const { round, ready } = pub.roundReady;
-            setSpectatorReadyBusy(true);
-            try { await actions.spectatorReady(round, !ready.includes(myId)); } finally { setSpectatorReadyBusy(false); }
-          }}>${pub.roundReady.ready.includes(myId) ? t('取消准备') : t('准备就绪')}</${Button}>
-        </div>` : null}
 
       ${opsPlayer ? html`<${BotOps} log=${pub.botOps} gd=${gd} player=${opsPlayer} />` : null}
       <div class=${cx('gm__bonds', pfBondRings && 'gm__bonds--pf')} style=${pfBondRings || null}>

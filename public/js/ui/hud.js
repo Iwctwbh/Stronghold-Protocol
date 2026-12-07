@@ -365,16 +365,20 @@ export function tempReadyReason(priv, config = data.get('config')) {
 /**
  * Ready toggle (PREP only). Regulation overflow asks for confirmation; other seasons still block it.
  * A pending choice blocks Ready. The reason shows under it (not only on hover): "临时整备区 N 个单位待处理" (user playtest #3 item 3), "请先完成教鞭选择".
- * @param {{ priv:any, onToggle:(ready:boolean)=>void, busy?:boolean, readyCount?:number, total?:number }} props
+ * @param {{ priv:any, onToggle:(ready:boolean)=>void, busy?:boolean, readyCount?:number, total?:number,
+ *   observerReady?:boolean|null }} props
  */
-export function ReadyToggle({ priv, onToggle, busy, readyCount, total, pack = null, corner = false }) {
-  const ready = !!priv?.ready;
+export function ReadyToggle({ priv, onToggle, busy, readyCount, total, pack = null, corner = false, observerReady = null }) {
+  const ready = observerReady ?? !!priv?.ready;
   const temp = tempInfo(priv);
   const choice = !!(priv?.personalChoice || priv?.commandDraft);
   const overflowWarning = tempReadyReason(priv);
   const overflowBlocks = data.get('config')?.version?.family !== 'regulation';
-  const reason = !ready ? (choice ? shopBlockReason('ready', { config: data.get('config'), priv, editable: true }) : (overflowBlocks && overflowWarning) || shopBlockReason('ready', { config: data.get('config'), priv, editable: true })) : null;
-  const why = !ready && (choice || temp.count > 0);
+  const reason = observerReady == null && !ready
+    ? (choice ? shopBlockReason('ready', { config: data.get('config'), priv, editable: true })
+      : (overflowBlocks && overflowWarning) || shopBlockReason('ready', { config: data.get('config'), priv, editable: true }))
+    : null;
+  const why = observerReady == null && !ready && (choice || temp.count > 0);
   // 规程 with an official pack: its panel_prep_ready face (ui/prefab/hud.js); the words stay for screen readers
   const face = pack && packHud(pack).ready;
   const btn = html`<button type="button" class=${cx('readybtn', 'tapx', ready && 'is-on', busy && 'is-busy', face && 'readybtn--pf')} disabled=${!!reason || busy}
@@ -512,8 +516,14 @@ export function TopBar({ pub, priv, conn, hud, total, drawer, onExit, onDrawer, 
   const pending = !boss && Number.isFinite(lp) && live && live.pending > 0 ? Math.min(lp, live.pending) : 0;
   const hidden = phase === PHASE.HIDDEN_CORE || (Number.isFinite(pub?.lastRound) && pub.round > pub.lastRound);
   const roundText = hidden ? '??' : pub?.round > 0 ? String(pub.round) : '--';
-  // a spectator seat (no m.private, community report #26) never readies
-  const showReady = phase === PHASE.PREP && !spectator && priv?.alive !== false;
+  // AI-only manual rounds: every spectator may gate the next round. The native ready control stays in the
+  // official top-right slot, while the intent is the match's g.spectatorReady rather than a player's g.ready.
+  const gate = pub?.roundReady;
+  const roundReady = spectator && gate && gate.round === pub.round ? gate : null;
+  const observerReady = roundReady ? roundReady.ready.includes(myId) : null;
+  const showReady = phase === PHASE.PREP && (!!roundReady || (!spectator && priv?.alive !== false));
+  const count = roundReady?.ready.length ?? readyCount;
+  const countTotal = roundReady?.total ?? playerCount;
   // boss rounds: the overtime warning follows the clock (4 Hz while live; frozen while paused)
   const otLive = boss && Number(pub?.overtimeAt) > 0;
   useTicker(otLive && frozenAt == null ? 250 : 0);
@@ -603,10 +613,10 @@ export function TopBar({ pub, priv, conn, hud, total, drawer, onExit, onDrawer, 
             ? html`<${Countdown} seconds=${frozenSecs} total=${total ?? undefined} size="md" label="PAUSED" />`
             : html`<${Countdown} deadline=${pub?.deadline} total=${total ?? undefined} size="md" />`}
         ${pause && (pause.show || pause.paused) ? html`<${PauseButton} paused=${!!pause.paused} busy=${pause.busy} onToggle=${pause.onToggle} />` : null}
-        ${corner && pfClock && showReady ? html`<${ReadyToggle} priv=${priv} onToggle=${onReady} busy=${readyBusy} readyCount=${readyCount} total=${playerCount} pack=${pack} corner=${true} />` : null}
+        ${corner && pfClock && showReady ? html`<${ReadyToggle} priv=${priv} onToggle=${onReady} busy=${readyBusy} readyCount=${count} total=${countTotal} observerReady=${observerReady} pack=${pack} corner=${true} />` : null}
       </div>
       <${OvertimeWarning} ot=${ot} />
-      ${showReady && !(corner && pfClock) ? html`<${ReadyToggle} priv=${priv} onToggle=${onReady} busy=${readyBusy} readyCount=${readyCount} total=${playerCount} pack=${pf.ready ? pack : null} />` : null}
+      ${showReady && !(corner && pfClock) ? html`<${ReadyToggle} priv=${priv} onToggle=${onReady} busy=${readyBusy} readyCount=${count} total=${countTotal} observerReady=${observerReady} pack=${pf.ready ? pack : null} />` : null}
     </div>
   </header>`;
 }
