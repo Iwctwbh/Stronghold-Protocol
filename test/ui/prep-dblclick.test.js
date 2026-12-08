@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PHASE } from '../../shared/constants.js';
-import { prepDblClickWatches, teammateClickWatches, teammateFieldShown } from '../../public/js/ui/teamPanel.js';
+import { prepDblClickWatches, spectatorClickWatches, teammateClickWatches, teammateFieldShown } from '../../public/js/ui/teamPanel.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SRC = readFileSync(path.join(ROOT, 'public/js/ui/teamPanel.js'), 'utf8');
@@ -54,6 +54,17 @@ test('a single click while already watching that teammate does not open the view
 test('the panel wires both guards and keeps 「前往查看」', () => {
   assert.ok(SRC.includes('onDblClick=${(e) => dblClick(e, p, self)}'));
   assert.ok(SRC.includes('prepDblClickWatches('));
+  assert.ok(SRC.includes('spectatorClickWatches('));
   assert.ok(SRC.includes('teammateClickWatches('));
   assert.ok(SRC.includes("${t('前往查看')}"));
+});
+
+test('a spectator switches another observed AI directly in one tap; living players keep 「前往查看」', () => {
+  const direct = { ...observeOf('n:p_1'), direct: true };
+  const o = { self: false, observe: direct, watching: 'n:p_0', player: mate };
+  assert.equal(spectatorClickWatches(o), true);
+  assert.equal(spectatorClickWatches({ ...o, watching: 'n:p_1' }), false, 'the field is already on screen');
+  assert.equal(spectatorClickWatches({ ...o, askedRecently: true }), false, 'the second click of a double-click');
+  assert.equal(spectatorClickWatches({ ...o, observe: observeOf('n:p_1') }), false, 'a living player keeps the confirm step');
+  assert.equal(spectatorClickWatches({ ...o, observe: { ...direct, canObserve: () => null } }), false, 'no field: onWatch carries the reason');
 });

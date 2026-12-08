@@ -4,6 +4,12 @@ import { t, N_ } from '../../../shared/i18n.js';
 import { data } from '../data.js';
 import { net } from '../net.js';
 
+/** AI seats a spectator may inspect, in roster order. */
+export function journalBotOptions(bots) {
+  return (Array.isArray(bots) ? bots : []).filter((p) => p?.isBot && typeof p.playerId === 'string'
+    && p.playerId && p.alive !== false && p.status !== 'left');
+}
+
 export function journalDownload(log, now = new Date()) {
   const exportedAt = now.toISOString();
   const stamp = exportedAt.replace(/:/g, '-');
@@ -97,12 +103,13 @@ function commandTargetLabel(target) {
   return entryName(target) || t('干员') + ' #' + target.uid;
 }
 
-export function AiJournalPanel({ bot, journal }) {
+export function AiJournalPanel({ bot, bots = null, journal, onSelect = null }) {
   const [selected, setRound] = useState(null);
   const [position, setPosition] = useState(null);
   const drag = useRef(null);
   const resize = useRef(null);
   const id = bot?.playerId;
+  const options = journalBotOptions(bots);
   useEffect(() => setRound(null), [id]);
   const all = [...(journal?.history ?? []), ...(journal ? [{ round: journal.round, events: journal.events }] : [])];
   const index = Math.max(0, selected === null ? all.length - 1 : all.findIndex(x => x.round === selected));
@@ -150,8 +157,17 @@ export function AiJournalPanel({ bot, journal }) {
     e.stopPropagation();
     resizeTo(e.currentTarget.parentElement.getBoundingClientRect(), dx, dy);
   }
+  function choose(e) {
+    const next = options.find((p) => p.playerId === e.currentTarget.value);
+    if (!next || next.playerId === id) return;
+    setRound(null);
+    onSelect?.(next);
+  }
   return html`<aside class=${position?.height ? 'gm-ai-journal is-resized' : 'gm-ai-journal'} style=${position}>
-    <header onPointerDown=${start} onPointerMove=${move} onLostPointerCapture=${() => { drag.current = null; }}>${t('AI 操作日志')}<strong>${bot.name}</strong>
+    <header onPointerDown=${start} onPointerMove=${move} onLostPointerCapture=${() => { drag.current = null; }}>${t('AI 操作日志')}
+      ${options.length > 1 ? html`<select aria-label=${t('选择观战 AI')} value=${id} onPointerDown=${(e) => e.stopPropagation()} onChange=${choose}>
+        ${options.map((p) => html`<option key=${p.playerId} value=${p.playerId}>${p.name || t('AI 队友')}</option>`)}
+      </select>` : html`<strong>${bot.name}</strong>`}
       ${strategy ? html`<span class="gm-journal-strategy" title=${t('AI 策略')}>${strategy}</span>` : null}</header>
     <nav aria-label=${t('回合')}><button type="button" disabled=${index === 0} onClick=${() => setRound(all[index - 1].round)}>${t('上一回合')}</button>
       <b>R${page.round}</b><button type="button" disabled=${index >= all.length - 1} onClick=${() => setRound(index + 1 === all.length - 1 ? null : all[index + 1].round)}>${t('下一回合')}</button>

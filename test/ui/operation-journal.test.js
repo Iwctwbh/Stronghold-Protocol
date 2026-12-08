@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { journalDownload } from '../../public/js/ui/operationJournal.js';
+import { journalBotOptions, journalDownload } from '../../public/js/ui/operationJournal.js';
 
 test('journal downloads name the room, game and UTC timestamp and preserve the server timestamp', () => {
   const log = { roomCode: 'abcd', matchNo: 2, serverVersion: '0.4.1', partial: true,
@@ -11,4 +11,16 @@ test('journal downloads name the room, game and UTC timestamp and preserve the s
   assert.equal(out.snapshot.snapshotAt, log.snapshotAt);
   assert.equal(log.exportedAt, undefined);
   assert.ok(!journalDownload({ ...log, partial: false }, new Date(0)).filename.includes('-partial'));
+});
+
+test('the AI selector lists only active AI seats in roster order', () => {
+  const bots = [
+    { playerId: 'ai_1', name: '华法琳', isBot: true },
+    { playerId: 'p_2', name: '博士', isBot: false },
+    { playerId: 'ai_3', name: '阿米娅', isBot: true, alive: false },
+    { playerId: 'ai_4', name: '惊蛰', isBot: true, status: 'left' },
+    { playerId: 'ai_5', name: '杜宾', isBot: true },
+  ];
+  assert.deepEqual(journalBotOptions(bots).map((p) => p.playerId), ['ai_1', 'ai_5']);
+  assert.deepEqual(journalBotOptions(null), []);
 });

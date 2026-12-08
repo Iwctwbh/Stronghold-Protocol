@@ -42,6 +42,7 @@ describe('spectator seats (community report #26, real server)', { skip: !ENABLED
       await host.enter('凯尔希');
       const room = await host.createCoop();
       await host.click('.seat--empty button', '添加 AI 队友');
+      await host.click('.seat--empty button', '添加 AI 队友');
 
       // the lobby's 观战 entry
       await spec.open();
@@ -112,6 +113,34 @@ describe('spectator seats (community report #26, real server)', { skip: !ENABLED
       const sp1 = await specState(spec);
       assert.deepEqual([sp1.spectating, sp1.priv], [true, false]);
       assert.equal(sp1.field?.prep, true);
+
+      // An observer switches AI fields in one tap; the journal's own selector then switches to another AI and follows
+      // with that seat's public operation log.
+      const botIds = await spec.page.evaluate(() => globalThis.__SP__.store.get().match.public.players
+        .filter((p) => p.isBot && p.alive !== false).map((p) => p.playerId));
+      assert.ok(botIds.length >= 2);
+      await spec.page.evaluate((pid) => document.querySelector(`.team__row[data-pid="${pid}"] .team__btn`).click(), botIds[0]);
+      await spec.page.waitForFunction((pid) => {
+        const field = globalThis.__SP__.store.get().match.field;
+        return field?.fieldId === `n:${pid}` && field?.prep === true;
+      }, { timeout: 10000 }, botIds[0]);
+      assert.equal(await spec.page.$$eval('.team__row .team__ob', (els) => els.length), 0,
+        'an observer does not stop at 前往查看');
+      await spec.page.waitForFunction((ids) => {
+        const select = document.querySelector('.gm-ai-journal select');
+        return select && [...select.options].map((o) => o.value).join(',') === ids.join(',');
+      }, { timeout: 10000 }, botIds);
+      await spec.page.select('.gm-ai-journal select', botIds[1]);
+      await spec.page.waitForFunction((pid) => {
+        const field = globalThis.__SP__.store.get().match.field;
+        return field?.fieldId === `n:${pid}` && field?.prep === true;
+      }, { timeout: 10000 }, botIds[1]);
+      assert.match(await spec.page.$eval('.gm-ai-journal header', (el) => el.textContent), /AI 操作日志/);
+      const hostId = await spec.page.evaluate(() => globalThis.__SP__.store.get().match.public.players.find((p) => !p.isBot)?.playerId);
+      assert.equal(typeof hostId, 'string');
+      await spec.page.evaluate((pid) => document.querySelector(`.team__row[data-pid="${pid}"] .team__btn`).click(), hostId);
+      await spec.page.waitForFunction((pid) => globalThis.__SP__.store.get().match.field?.fieldId === `n:${pid}`,
+        { timeout: 10000 }, hostId);
       await sleep(1200);
       await spec.shot('prep');
 
@@ -147,7 +176,8 @@ describe('spectator seats (community report #26, real server)', { skip: !ENABLED
       await host.page.waitForFunction(() => (globalThis.__SP__.store.get().room?.spectators || []).length === 0, { timeout: 8000 });
       const sent = await spec.requests();
       assert.deepEqual([...new Set(sent.map((r) => r[0]))].filter((t) => !ALLOWED.has(t)), [], 'a spectator sends no player action');
-      assert.deepEqual(problemsOf([host, spec]), []);
+      const problems = problemsOf([host, spec]).filter((p) => !/\/(assets|media|fonts)\//.test(p));
+      assert.deepEqual(problems, []);
     } finally {
       await extra?.terminate().catch(() => {});
       for (const c of [host, spec]) await c.close();

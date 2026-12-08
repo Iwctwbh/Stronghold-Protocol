@@ -102,6 +102,21 @@ export function prepDblClickWatches(o = {}) {
   return !!view.fieldId;
 }
 
+/**
+ * A spectator has no own battlefield to protect, so one tap on another player switches the observed field directly.
+ * Living players keep the two-step 「前往查看」 flow. False while that field is already on screen, for the other click of
+ * a double-click, and when the row has no field (the caller still runs onWatch so its reason is toasted).
+ * @param {{ self?: boolean, observe?: { direct?: boolean, canObserve?: (p:any) => { fieldId?: string }|null }|null,
+ *   watching?: string|null, player?: any, askedRecently?: boolean }} [o]
+ * @returns {boolean}
+ */
+export function spectatorClickWatches(o = {}) {
+  if (!o.observe?.direct || o.self || o.askedRecently || !o.player) return false;
+  if (teammateFieldShown(o.watching, o.player)) return false;
+  const view = (typeof o.observe.canObserve === 'function' ? o.observe.canObserve(o.player) : null) || {};
+  return !!view.fieldId;
+}
+
 /** How long the second click of a double-click counts as "already asked" before `watching` re-renders. */
 const AVATAR_CLICK_GAP_MS = 500;
 
@@ -628,6 +643,18 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
     }
     if (self) { if (observe.observing) observe.onBack(); setOpenPid(null); return; }
     const view = observe.canObserve(p) || {};
+    if (spectatorClickWatches({ observe, self, watching, player: p, askedRecently: askedRecently(p) })) {
+      setOpenPid(null);
+      noteAsked(p);
+      onWatch(p);
+      return;
+    }
+    if (observe.direct) {
+      // A spectator cannot exchange a current field for a second button step. No field means onWatch carries the reason.
+      setOpenPid(null);
+      if (!view.fieldId && !askedRecently(p)) { noteAsked(p); onWatch(p); }
+      return;
+    }
     if (!view.fieldId) {
       setOpenPid(null);
       if (!askedRecently(p)) { noteAsked(p); onWatch(p); } // the game screen toasts the reason; a double-click toasts once
