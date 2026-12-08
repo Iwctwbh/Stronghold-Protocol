@@ -223,8 +223,10 @@ describe('截云 S2 bindings', () => {
 });
 
 const INDEX = 'public/assets/local/fx/index.json';
-describe('截云 S2 against the extracted index', { skip: !fs.existsSync(INDEX) && 'no public/assets/local/fx/index.json' }, () => {
-  const idx = fs.existsSync(INDEX) ? JSON.parse(fs.readFileSync(INDEX, 'utf8')) : null;
+const extracted = fs.existsSync(INDEX) ? JSON.parse(fs.readFileSync(INDEX, 'utf8')) : null;
+const current = extracted?.projectiles?.projectile_chr_bdhkgt_s2;
+describe('截云 S2 against the extracted index', { skip: !current && 'no current 截云 S2 record in public/assets/local/fx/index.json' }, () => {
+  const idx = current ? extracted : null;
   const rec = {
     skillId: 'skchr_bdhkgt_2', index: 1, name: '掷旧尘', duration: 15, durationType: 'NONE',
     bb: { projectile_delay_time: 15, projectile_range: 1.3, interval: 1, slow_down_duration: 1, atk_scale: 1, move_speed: -0.5 },

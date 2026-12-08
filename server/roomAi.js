@@ -1,11 +1,11 @@
 import { ERR } from '../shared/constants.js';
-import { AI_BUILD_LIMIT, ROOM_BOTS, LOG_INTERVALS, DEFAULT_LOG_INTERVAL } from '../shared/roomAi.js';
+import { AI_BUILD_LIMIT, ROOM_BOTS } from '../shared/roomAi.js';
 
 const ok = Object.freeze({ ok: true });
 const fail = error => ({ error });
 
 export function newRoomAiConfig() {
-  return { strategies: {}, packages: new Map(), assignments: new Map(), forecast: true, interval: DEFAULT_LOG_INTERVAL };
+  return { strategies: {}, packages: new Map(), assignments: new Map(), forecast: true };
 }
 
 function member(room, playerId) {
@@ -14,13 +14,13 @@ function member(room, playerId) {
 }
 
 export function roomAiView(room) {
-  const { strategies, packages, assignments, forecast, interval } = room.botConfig;
+  const { strategies, packages, assignments, forecast } = room.botConfig;
   const available = Array.from(packages).flatMap(([playerId, builds]) => {
     const owner = member(room, playerId);
     return owner ? Array.from(builds.values(), bundle => ({ ...bundle, playerId, operator: owner.name })) : [];
   }).filter(bundle => bundle.gameVersion === room.version);
   const current = [...assignments].filter(([, assignment]) => available.some(bundle => bundle.playerId === assignment.playerId && bundle.build === assignment.build));
-  return { strategies, forecast, interval, assignments: Object.fromEntries(current), packages: available };
+  return { strategies, forecast, assignments: Object.fromEntries(current), packages: available };
 }
 
 export function matchAiOptions(room) {
@@ -38,7 +38,7 @@ export function matchAiOptions(room) {
     : null;
   return { ...(assigned.length && { browserBots: assigned }), ...(controllers && { roundControllers: controllers }),
     ...(Object.keys(cfg.strategies).length && { botStrategySeats: cfg.strategies }),
-    botForecast: cfg.forecast, botLogInterval: cfg.interval };
+    botForecast: cfg.forecast };
 }
 
 export function roomAiRequest(room, playerId, request) {
@@ -65,11 +65,6 @@ export function roomAiRequest(room, playerId, request) {
   }
   if (room.hostId !== playerId) return fail(ERR.NOT_HOST);
   if (t === 'room.setBotForecast') { cfg.forecast = request.on; return ok; }
-  if (t === 'room.setBotOpInterval') {
-    if (!LOG_INTERVALS.includes(request.ms)) return fail(ERR.BAD_TARGET);
-    cfg.interval = request.ms;
-    return ok;
-  }
   if (!room.seats[seat]?.isBot) return fail(ERR.BAD_TARGET);
   if (t === 'room.setBotStrategy') {
     if (!ROOM_BOTS.includes(request.strategy)) return fail(ERR.BAD_TARGET);

@@ -224,6 +224,7 @@
 //   common.js        what the modules share (FLOW_TICKER_PRIORITY, DELAYS, BAND_TURN_SECONDS — re-exported here, OK,
 //                    fail, BOSS_CLOCK_MS)
 
+import { createHmac, randomBytes } from 'node:crypto';
 import { PHASE, modeIdFor } from '../../shared/constants.js';
 import { isContentHash } from '../../shared/plugins/identity.js';
 import { DEFAULT_VERSION, versionById } from '../../shared/versions.js';
@@ -437,7 +438,14 @@ export class Match {
      * battleId prefix (DESIGN §14): the seed (+ the room's match number) — a b.progress / b.result that crossed into the
      * next match of the room (the same socket, the same field ids) never names a battle of this match.
      */
-    this.battlePrefix = `${this.seed.toString(36)}${Number.isInteger(opts.matchNo) && opts.matchNo > 0 ? `-${opts.matchNo.toString(36)}` : ''}`;
+    this.battlePrefix = opts.liveRoom ? randomBytes(12).toString('hex')
+      : `${this.seed.toString(36)}${Number.isInteger(opts.matchNo) && opts.matchNo > 0 ? `-${opts.matchNo.toString(36)}` : ''}`;
+    // Live replicas receive field seeds. Keep them independent of shop, wave and setup randomness.
+    // Seeded offline matches and explicit test rooms retain their existing reproducibility.
+    const battleKey = opts.liveRoom ? randomBytes(32) : null;
+    this.battleSeed = salt => battleKey
+      ? createHmac('sha256', battleKey).update(salt).digest().readUInt32LE(0) || 1
+      : deriveSeed(this.seed, salt);
     this._progressTimer = null;
     this._bossClock = null;
     this._lastPoolAt = -Infinity;
@@ -564,7 +572,7 @@ export class Match {
     // above). The input journal records the steps that callback took; replay stops there.
     this.externalAI = createExternalAI(this, opts);
     this.browserBots = opts.browserBots?.length ? new BrowserBotDriver(this, opts.browserBots) : null;
-    this.journal = new MatchJournal(this, opts.botLogInterval);
+    this.journal = new MatchJournal(this);
     this.roundControllers = Array.isArray(opts.roundControllers) ? new Set(opts.roundControllers.filter(id => this.spectators.has(id))) : null;
     this.roundConfirmations = null;
     if (this.test && opts.journal !== false) installTestTrace(this, opts);

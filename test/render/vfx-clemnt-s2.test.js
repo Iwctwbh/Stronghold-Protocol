@@ -204,8 +204,10 @@ describe('克莱门莎 S2 bindings', () => {
 });
 
 const INDEX = 'public/assets/local/fx/index.json';
-describe('克莱门莎 S2 against the extracted index', { skip: !fs.existsSync(INDEX) && 'no public/assets/local/fx/index.json' }, () => {
-  const idx = fs.existsSync(INDEX) ? JSON.parse(fs.readFileSync(INDEX, 'utf8')) : null;
+const extracted = fs.existsSync(INDEX) ? JSON.parse(fs.readFileSync(INDEX, 'utf8')) : null;
+const current = extracted?.projectiles?.projectile_chr_clemnt_s2_lr;
+describe('克莱门莎 S2 against the extracted index', { skip: !current && 'no current 克莱门莎 S2 record in public/assets/local/fx/index.json' }, () => {
+  const idx = current ? extracted : null;
 
   test('the skill plan keeps only the buff loop; the binding preloads the cabin and the vortex', () => {
     const plan = skillPlan(idx, 'char_4231_clemnt', 'skchr_clemnt_2', {

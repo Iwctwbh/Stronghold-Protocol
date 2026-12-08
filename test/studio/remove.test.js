@@ -16,6 +16,7 @@ import { PLUGIN_ERRORS } from '../../shared/plugins/errors.js';
 import { StubMatch } from '../../server/match/StubMatch.js';
 import { TestClient } from '../helpers/wsClient.js';
 import { png, writePlugin, cosmetic } from '../helpers/pluginFixtures.js';
+import { linkDirectory } from '../helpers/platformCapabilities.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Where a removed plugin went: _removed/<id>-<UTC YYYYMMDD-HHMMSS-mmm>, -2 … when taken. */
@@ -100,7 +101,7 @@ describe('removing plugins in the studio', () => {
     fs.mkdirSync(path.join(plugins, '.hidden'));
     skin(path.join(plugins, 'Mixed-Case'));
     const target = skin(path.join(tmp, 'linked-target'));
-    fs.symlinkSync(target, path.join(plugins, 'linked-skin'));
+    linkDirectory(target, path.join(plugins, 'linked-skin'));
     srv.packs.rescan();
     const r = await remove(['Bad_ID', '../old-skin', 'nope-skin', 'mixed-case', '_keep', '.hidden', 'linked-skin', 'ok-skin']);
     assert.equal(r.status, 200);
@@ -177,7 +178,7 @@ describe('removing plugins in the studio', () => {
     const elsewhere = path.join(tmp, 'elsewhere');
     fs.mkdirSync(elsewhere);
     if (fs.existsSync(removed)) fs.renameSync(removed, kept);
-    fs.symlinkSync(elsewhere, removed);
+    linkDirectory(elsewhere, removed);
     try {
       const r = await remove(['stuck-skin']);
       assert.equal(r.status, 200);

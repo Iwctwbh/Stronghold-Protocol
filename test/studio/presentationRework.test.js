@@ -22,6 +22,7 @@ import { emptyBook, presentationOptions } from '../../public/studio/js/presentat
 import { options as preact } from '../../public/vendor/preact.module.js';
 import { FxEditor } from '../../public/studio/js/editors/fx.js';
 import { Authoring } from '../../public/studio/js/authoring.js';
+import { linkDirectory } from '../helpers/platformCapabilities.js';
 import { Upload } from '../../public/studio/js/editors/presentationControls.js';
 
 function setup(t, template = 'skins') {
@@ -138,7 +139,7 @@ test('P2: external overlay effect sheets enforce decoding and FX subset, ordinar
 });
 
 test('candidates refuse hidden links before staging, use clone fallback, and clean failed edits/timeouts', async t => {
-  const m = setup(t); fs.symlinkSync(m.dir, path.join(m.dir, '.hidden'));
+  const m = setup(t); linkDirectory(m.dir, path.join(m.dir, '.hidden'));
   await assert.rejects(editMediaDraft(m.files, m.id, () => assert.fail('must not stage'), { dataDir: path.resolve('data') }), { code: 'PLUGIN_STUDIO_PATH' });
   noCandidates(m); fs.unlinkSync(path.join(m.dir, '.hidden'));
   const link = fs.linkSync, copy = fs.copyFileSync; let cloned = 0;

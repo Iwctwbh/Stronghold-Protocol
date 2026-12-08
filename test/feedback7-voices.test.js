@@ -93,8 +93,8 @@ test('data/assets.json: voiceJp gives every voiced operator the JP twin of each 
     assert.equal(cn[id], undefined, `${id}: no line`);
   }
   // the files themselves, where this checkout has downloaded the art
-  const dir = path.join(ROOT, 'public', 'assets', 'audio', 'voice', 'jp');
-  if (fs.existsSync(dir)) for (const u of lines) assert.ok(fs.statSync(path.join(ROOT, 'public', u)).size > 0, u);
+  const marker = path.join(ROOT, 'public', lines.find((u) => u.includes('char_1037_amiya3/cn_019.mp3')) || lines[0]);
+  if (fs.existsSync(marker)) for (const u of lines) assert.ok(fs.statSync(path.join(ROOT, 'public', u)).size > 0, u);
 });
 
 test('settings 语音语言: 中文 by default, 日本語 / English / 한국어 kept, nothing else; the row is translated in every language pack', () => {

@@ -28,7 +28,7 @@ node tools/ci-shards.mjs --run 0
 SHARD=2 npm test
 ```
 
-`npm test` 未设 `SHARD` 时仍跑全量；手动设置才跑指定片。`JUNIT=report.xml npm test` 可额外输出 JUnit，reporter 参数必须位于测试文件之前。CI 没有启用 JUnit 上传。
+`npm test` 未设 `SHARD` 时仍跑全量，并在逻辑 CPU 多于 16 时把 `node --test` 的文件并发限制为 16；全量里的墙钟性能守卫因此不会把调度拥塞当成模拟回归。分片运行沿用 CI runner 的并行度。手动设置 `SHARD` 才跑指定片。`JUNIT=report.xml npm test` 可额外输出 JUnit，reporter 参数必须位于测试文件之前。CI 没有启用 JUnit 上传。
 
 ## 权重来源与更新
 

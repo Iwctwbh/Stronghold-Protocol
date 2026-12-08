@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { python3 } from './helpers/platformCapabilities.js';
 import {
   findClient, resolveGameDir, windowsCandidateSuffixes, inspectClientRoot,
 } from '../tools/setup.mjs';
@@ -81,7 +82,7 @@ test('#572 the next lookup prefers a remembered path that still exists', () => {
   }
 });
 
-test('#572 extract.py resolves the same install directory and the same Windows list', () => {
+test('#572 extract.py resolves the same install directory and the same Windows list', { skip: !python3() && 'Python 3 is unavailable' }, () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp572-py-'));
   try {
     const { install, ab } = installTree(root, 'Arknights Game');
@@ -93,7 +94,8 @@ test('#572 extract.py resolves the same install directory and the same Windows l
       'rows = [resolve_game_dir(p) for p in sys.argv[2:]]',
       'print(json.dumps({"suffixes": windows_candidate_suffixes(), "rows": [str(r) if r else None for r in rows]}))',
     ].join('\n');
-    const py = spawnSync('python3', ['-c', script, path.join('tools', 'local-extract'), install, parent, ab], { encoding: 'utf8' });
+    const python = python3();
+    const py = spawnSync(python.command, [...python.args, '-c', script, path.join('tools', 'local-extract'), install, parent, ab], { encoding: 'utf8' });
     assert.equal(py.status, 0, py.stderr || py.stdout);
     const out = JSON.parse(py.stdout);
     const suffixes = windowsCandidateSuffixes();

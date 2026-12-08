@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ERR, PHASE } from '../../shared/constants.js';
-import { C2S, validateC2S } from '../../shared/protocol.js';
+import { C2S, DIRS, validateC2S } from '../../shared/protocol.js';
 import { AI_API, isPlacementDiagnostic } from '../../shared/roomAi.js';
 import { DEFAULT_VERSION } from '../../shared/versions.js';
 import { bountyCard } from './choices.js';
@@ -29,7 +29,7 @@ function observation(m, window, feedback, battle) {
   if (pub.hiddenRound != null && pub.round >= pub.hiddenRound && pub.hiddenBossId) state.hiddenBossId = pub.hiddenBossId;
   if (Array.isArray(pub.offers)) state.offers = pub.offers.map(offer => ({ ...offer, seats: offer.seats.filter(s => s.playerId === bot.playerId) }));
   const context = { kind, window: id, match: m.roomCode + ':' + (m.opts.matchNo ?? 1), gameVersion: m.gd.config.version?.id ?? DEFAULT_VERSION, actions: verbs[kind],
-    budgetMs: Math.max(0, until - m.sched.now()), remaining, forecastEnabled: m.opts.botForecast !== false, operationIntervalMs: m.journal.interval };
+    budgetMs: Math.max(0, until - m.sched.now()), remaining, forecastEnabled: m.opts.botForecast !== false, operationIntervalMs: 0 };
   if (kind === 'band') context.bands = m.gd.bandIds().filter(band => !m.bandTaken(band, bot.playerId));
   if (kind === 'recruit') own.diyBanned = m._diyBannedSlots(bot);
   if (kind === 'prep' || kind === 'card') {
@@ -53,9 +53,13 @@ function observation(m, window, feedback, battle) {
 }
 
 function commandAllowed(kind, action) {
-  return action && verbs[kind]?.includes(action.t) && validateC2S(action) === null
+  const allowed = action && verbs[kind]?.includes(action.t) && validateC2S(action) === null
     && Object.keys(action).every(key => key === 't' || (key !== '$optional' && Object.hasOwn(C2S[action.t], key)))
     && (action.t !== 'g.ready' || action.ready === true);
+  if (!allowed || action.t !== 'g.move') return allowed;
+  const to = action.to;
+  const keys = to.area === 'board' ? ['area', 'row', 'col', 'dir'] : ['area', 'idx'];
+  return Object.keys(to).every(key => keys.includes(key)) && (!Object.hasOwn(to, 'dir') || DIRS.includes(to.dir));
 }
 
 export class BrowserBotDriver {
@@ -78,10 +82,10 @@ export class BrowserBotDriver {
     if (old) this.finish(old);
     const now = m.sched.now();
     const deadline = decision.deadline || m.deadline;
-    const phaseCutoff = deadline > 0 ? now + (deadline - now) / 2 : Infinity;
-    const budget = Math.min(decision.kind === 'prep' ? 12000 : 5000, phaseCutoff - now);
+    const phaseLeft = deadline > 0 ? Math.max(0, deadline - now) : Infinity;
+    const budget = Math.min(decision.kind === 'prep' ? 60000 : 5000, phaseLeft);
     if (budget < 1) return false;
-    const window = { ...assignment, bot, decision, id: randomUUID(), until: now + budget, phaseCutoff, remaining: 64 };
+    const window = { ...assignment, bot, decision, id: randomUUID(), until: now + budget, remaining: 64 };
     this.windows.set(bot.seat, window);
     this.armTimeout(window);
     this.send(window);
@@ -127,16 +131,20 @@ export class BrowserBotDriver {
       observation: observation(this.match, window, feedback, this.results.get(seat)) });
   }
 
-  receive(playerId, { seat, id, action, placement }) {
+  receive(playerId, { seat, id, action, placement, failure }) {
     const window = this.windows.get(seat);
     const m = this.match;
     if (!window || window.playerId !== playerId || window.request !== id || this.unavailable.has(playerId)) return { error: ERR.BAD_TARGET };
-    if (m.ended || m.disposed || !window.decision.valid() || m.sched.now() >= window.until) {
+    if (m.ended || m.disposed || !window.bot.isBot || !window.decision.valid() || m.sched.now() >= window.until) {
       this.finish(window, 'timeout');
       return { error: ERR.WRONG_PHASE };
     }
     window.request = null;
-    if (action === null) { this.finish(window, 'yield'); return ok; }
+    if (action === null) {
+      const detail = typeof failure === 'string' && failure.length <= 160 ? failure : null;
+      this.finish(window, detail ? 'error' : 'yield', detail);
+      return ok;
+    }
     window.remaining -= 1;
     const metadata = { actor: 'client-ai', operatorId: playerId, build: window.bundle.build, strategy: window.bundle.id };
     const at = { round: m.round, phase: m.phase, time: m.sched.now(), stageId: m.stageId,
@@ -144,7 +152,9 @@ export class BrowserBotDriver {
     const allowed = commandAllowed(window.decision.kind, action);
     let result = { error: ERR.BAD_MSG };
     if (allowed) {
-      result = action.t === 'g.aiLoadout' ? window.decision.setSkills(action.entries) : m._handleSeatIntent(window.bot, action, metadata);
+      result = action.t === 'g.aiLoadout'
+        ? m.journal.observe(window.bot, metadata, action, () => window.decision.setSkills(action.entries))
+        : m._handleSeatIntent(window.bot, action, metadata);
     }
     if (window.decision.kind === 'prep' && allowed && window.bot.isBot) {
       if (action.t === 'g.ready' && !result.error) {
@@ -164,27 +174,22 @@ export class BrowserBotDriver {
         else if (m.sched.now() >= window.until) this.finish(window, 'timeout');
         else this.send(window, feedback);
       };
-      const interval = window.decision.kind === 'prep' ? m.journal.interval : 0;
-      if (interval) {
-        // Deliberate pacing does not spend the strategy's time, but the phase still sets a hard cutoff.
-        const until = Math.min(window.until + interval, window.phaseCutoff);
-        if (until > window.until) { window.until = until; this.armTimeout(window); }
-        window.responseTimer = m.later(interval, respond);
-      } else respond();
+      respond();
     }
     return ok;
   }
 
-  finish(window, reason) {
+  finish(window, reason, detail = null) {
     if (this.windows.get(window.seat) !== window) return;
     const m = this.match;
     this.windows.delete(window.seat);
     m.cancel(window.timer);
     m.cancel(window.responseTimer);
     m.sendTo(window.playerId, { t: 'm.aiDecisionEnd', seat: window.seat, window: window.id, ...(reason && { reason }) });
-    if (reason && !m.ended && !m.disposed && window.decision.valid()) {
+    if (reason && !m.ended && !m.disposed && window.bot.isBot && window.decision.valid()) {
       if (reason !== 'yield' || window.decision.kind !== 'loadout') {
-        m.journal.record(window.bot, { actor: 'system', kind: 'clientFallback', reason, strategy: window.bundle.id });
+        m.journal.record(window.bot, { actor: 'system', kind: 'clientFallback', reason, strategy: window.bundle.id,
+          ...(detail && { detail }) });
       }
       window.decision.fallback();
     }

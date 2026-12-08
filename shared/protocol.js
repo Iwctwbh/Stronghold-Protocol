@@ -1,7 +1,7 @@
 // Normative message catalogue (DESIGN §8). Used by server (validation) and client (building requests).
 // Every client→server message is `{ t, rid?, ...fields }`. Unknown `t` or invalid fields ⇒ ERR.BAD_MSG.
 
-import { ROOM_BOTS, LOG_INTERVALS, isPlacementDiagnostic } from './roomAi.js';
+import { ROOM_BOTS, isPlacementDiagnostic } from './roomAi.js';
 import { DIFFICULTIES, NAME_MAX_LEN, ROOM_CODE_LEN, MAX_SEATS, EMOTES, GEO, REHEARSAL_MAX_CANDIDATES } from './constants.js';
 import { isDroppableChess } from './standIn.js';
 import { diySlotIds, validateDiyPicks } from './diy.js';
@@ -549,7 +549,6 @@ export const C2S = {
   'room.addBot': {},
   'room.setBotStrategy': { seat: v => isInt(v, 0, 3), strategy: v => ROOM_BOTS.includes(v) },
   'room.setBotForecast': { on: isBool },
-  'room.setBotOpInterval': { ms: v => LOG_INTERVALS.includes(v) },
   'room.aiRegister': { id: isId, name: v => isStr(v, 64) && !!v.trim(), version: v => typeof v === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v), gameVersion: isVersionId, build: isAiBuild },
   'room.aiAssign': { seat: v => isInt(v, 0, 3), playerId: nullable(isId), build: isAiBuild, $optional: ['build'] },
   'room.aiAccept': { seat: v => isInt(v, 0, 3), build: isAiBuild },
@@ -653,7 +652,7 @@ export const C2S = {
   'g.spectatorReady': { round: v => isInt(v, 1, 2 ** 31), on: isBool },
   'g.botOpsExport': {},
   'g.aiAction': { seat: v => isInt(v, 0, 3), id: isId, action: v => v === null || isPlain(v),
-    placement: isPlacementDiagnostic, $optional: ['placement'] },
+    placement: isPlacementDiagnostic, failure: v => isStr(v, 160), $optional: ['placement', 'failure'] },
   'g.watch': { fieldId: (v) => isStr(v, 32), playerId: isId, $optional: ['playerId'] },
   // 同盟盟约速查浮窗（public/js/ui/teamPanel.js）：展开 / 收起。`true` 订阅当前回合与阶段，并用 m.peek 回
   // 除自己外所有座位的名册——状态通道，独立于 g.watch 的战场流（不含战况，始终可用）
@@ -746,6 +745,13 @@ export function validateC2S(msg) {
   if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return 'not an object';
   const spec = typeof msg.t === 'string' && Object.hasOwn(C2S, msg.t) ? C2S[msg.t] : null;
   if (!spec) return `unknown type ${String(msg.t).slice(0, 32)}`;
+  if (msg.t === 'g.aiAction' || msg.t === 'g.aiLoadout') {
+    if (Object.keys(msg).some(key => key !== 't' && key !== 'rid' && (key === '$optional' || !Object.hasOwn(spec, key)))) {
+      return 'unknown AI field';
+    }
+    if (msg.t === 'g.aiAction' && msg.placement !== undefined && msg.action?.t !== 'g.ready') return 'unexpected placement';
+    if (msg.t === 'g.aiAction' && msg.failure !== undefined && msg.action !== null) return 'failure only on yield';
+  }
   if (msg.t === 'p2p.signal' && (msg.description !== undefined) === (msg.candidate !== undefined)) return 'exactly one signal required';
   if (msg.rid != null && !isInt(msg.rid, 0, 2 ** 31)) return 'bad rid';
   const optional = spec.$optional || [];

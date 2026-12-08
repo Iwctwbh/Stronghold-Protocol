@@ -922,7 +922,7 @@ test('re-picking a command through the draft resets cost and stock; an upgrade k
   assert.equal(ps.command.records.aceffect_band_55.readyRound, 0);
 });
 
-test('active command journals keep the original target and redact a human shop offer', t => {
+test('active command journals keep the AI target and redact a human shop target', t => {
   const { h, ps, use, view } = setup(t, 'band_transfer');
   const invoke = (target, actor) => {
     const msg = { t: 'g.command', effectId: view().effectId, target };
@@ -930,7 +930,8 @@ test('active command journals keep the original target and redact a human shop o
   };
   invoke({ slot: 0 }, 'human');
   let record = h.m.journal.snapshot().rounds[0].events.findLast(e => e.kind === 'g.command');
-  assert.deepEqual(record.effects[0].commandTarget, { kind: 'shop', slot: 0 });
+  assert.equal(record.action.target, undefined);
+  assert.equal(record.effects[0].commandTarget, undefined);
   assert.ok(!('funds' in record.effects[0]));
 
   const piece = grant(ps, 3);

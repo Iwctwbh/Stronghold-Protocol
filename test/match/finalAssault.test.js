@@ -47,6 +47,7 @@ test('boss preview and actual fields share each round\'s draw; the Hidden Core d
     try {
       h.drive(() => h.m.phase === PHASE.PREP && h.m.round === 14);
       const m = h.m;
+      assert.equal(Object.hasOwn(m.publicView(), 'hiddenBossId'), false);
       const pairs = structuredClone(m.bossPairs);
       // the Final Assault's draw is the one of before (seed salt 'boss-pairs', no previous)
       assert.deepEqual(pairs, ids(pairPlayers(m.alivePlayers(), createRng(deriveSeed(m.seed, 'boss-pairs')))));
@@ -60,6 +61,7 @@ test('boss preview and actual fields share each round\'s draw; the Hidden Core d
       assert.deepEqual(m.fields.map(f => f.players), pairs);
       const boards = new Map(m.order.map((p) => [p.playerId, p.board.size]));
       h.drive(() => m.phase === PHASE.PREP && m.round === 15);
+      assert.equal(m.publicView().hiddenBossId, m.hiddenBossId);
       const hidden = structuredClone(m.bossPairs);
       assert.deepEqual(hidden, ids(pairPlayers(m.alivePlayers(), createRng(deriveSeed(m.seed, 'boss-pairs:15')))), 'the Hidden Core\'s own draw');
       assert.deepEqual(m.bossWaves.map(w => w.players), hidden, 'the R15 prep preview uses it');
@@ -181,6 +183,13 @@ for (const n of [1, 2, 3, 4]) {
     assert.equal(pub.teamLp, m.teamLp);
     assert.deepEqual(pub.bossHp, { hp: Math.round(pool.hp), max: Math.round(pool.maxHp) });
     const end = h.runToEnd();
+    const replay = m.journal.snapshot().replay;
+    const finalPool = replay.bossPool.filter(sample => sample.round === 14).at(-1);
+    assert.equal(finalPool.hp, 0);
+    for (const field of fields) {
+      assert.ok(Number.isFinite(finalPool.elapsed[field.fieldId]));
+      assert.ok(Number.isFinite(finalPool.acked[field.fieldId]));
+    }
     assert.equal(end.victory, true);
     assert.equal(end.roundsPassed, 14);
     assert.equal(end.hiddenReached, false, 'FUNNY has no hidden core');

@@ -204,9 +204,9 @@ test('co-op spectator over websockets: watches the real match like an eliminated
   }
   await ok(back, { t: 'g.botOpsExport' });
   const { log } = await back.waitFor('m.botOpsExport');
-  const refresh = log.rounds.flatMap(row => row.events).find(event => event.playerId === a.id && event.action?.t === 'g.refresh');
-  assert.ok(refresh?.effects.some(effect => effect.kind === 'refresh' && effect.level === 1));
-  assert.doesNotMatch(JSON.stringify(refresh), /"(funds|slots)":/, 'shared exports omit the human shop and balance');
+  const refresh = log.rounds.flatMap(row => row.events).find(event => event.playerId === a.id && event.kind === 'g.refresh');
+  assert.ok(refresh);
+  assert.doesNotMatch(JSON.stringify(refresh), /"(action|effects|funds|slots|price)":/, 'shared exports retain only the human refresh metadata');
   // The last player leaving ends the mixed match. Its viewer can host the remaining AI in the lobby.
   await ok(a, { t: 'g.leave' });
   const result = await back.waitFor('m.result', () => true, 5000);

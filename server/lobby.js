@@ -868,7 +868,6 @@ export class Lobby {
       case 'room.aiVote': return aiTakeover(this, session, msg);
       case 'room.setBotStrategy':
       case 'room.setBotForecast':
-      case 'room.setBotOpInterval':
       case 'room.aiRegister':
       case 'room.aiAssign':
       case 'room.aiAccept': {
@@ -2214,7 +2213,7 @@ export class Lobby {
     });
     // lastPublic / results: the latest m.public broadcast and the m.result frames (encoded), kept for the replay.
     const ctx = { live: true, ended: false, disposed: false, match: null, lastPublic: null, sharedResult: null, results: new Map() };
-    let seed = 0;
+    let seed;
     try { seed = this.seedFn() >>> 0; } catch { seed = randomInt(2 ** 32); }
     const modded = room.modded;
     try {
@@ -2235,9 +2234,9 @@ export class Lobby {
         // migration while the match runs)
         hostId: room.hostId,
         // only a room created as a test room; a normal match opts object does not grow a test key
-        ...(room.test === true ? { test: true } : { playerDecisionTimeScale: this.opts.playerDecisionTimeScale }),
+        ...(room.test === true ? { test: true } : { liveRoom: true, playerDecisionTimeScale: this.opts.playerDecisionTimeScale }),
         seed,
-        // the room's match number: with the seed it keeps battleIds unique across the room's matches (DESIGN §14)
+        // The room's match number for logs, test replays and client strategy state.
         matchNo: room.matchCount + 1,
         // the room's content hash (header "Content identity"): copied into every BattleSpec; its visual set too (a
         // replay names the art), and with gameplay plugins a b.result must name the room's cs (header "Gameplay plugins")

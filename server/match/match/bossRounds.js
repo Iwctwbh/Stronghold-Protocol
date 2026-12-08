@@ -94,7 +94,7 @@ export class MatchBoss {
       });
       const fieldId = `b${i + 1}`;
       const bopts = {
-        seed: deriveSeed(this.seed, `${fieldId}:${this.round}`),
+        seed: this.battleSeed(`${fieldId}:${this.round}`),
         kind: hidden ? 'hidden' : 'boss',
         modeId: this.modeId,
         round: this.round,
@@ -556,11 +556,25 @@ export class MatchBoss {
     // client-side combat with every boss field on the server: humans that reconnect / watch run display replicas
     // whose LocalBossPool follows b.pool
     if (this.fields.some((f) => f.cc)) { this._broadcastPool(false); this._bossPublic(); }
-    else if (runner.ticks % 6 === 0) this.markPublic();
+    else if (runner.ticks % 6 === 0) {
+      this._recordServerBossPool();
+      this.markPublic();
+    }
     if (runner.ticks % 30 === 0) this.flush();
   }
 
-  _finalDone(runner, hidden) { this._finishFinal(hidden, (f) => runner.resultOf(f)); }
+  _recordServerBossPool() {
+    if (!this.bossPool) return;
+    const { hp, byPlayer } = this.bossPool;
+    const acked = Object.fromEntries(this.fields.map(field => [field.fieldId,
+      field.players.reduce((total, id) => total + (byPlayer.get(id) ?? 0), 0)]));
+    this.journal.bossPool({ hp, teamLp: this.teamLp, acked }, this.fields);
+  }
+
+  _finalDone(runner, hidden) {
+    if (!this.fields.some(f => f.cc)) this._recordServerBossPool();
+    this._finishFinal(hidden, (f) => runner.resultOf(f));
+  }
 
   /** Every boss field is over: stats, bounties, then the Hidden Core or RESULT. */
   _finishFinal(hidden, resultOf) {

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createPluginFiles } from '../../server/studio/files.js';
 import { candidateLimits } from '../../server/studio/candidate.js';
 import { pluginByteLimit } from '../../shared/plugins/manifest.js';
+import { requireFileSymlinks } from '../helpers/platformCapabilities.js';
 
 function setup(t, cls) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-studio-size-'));
@@ -44,6 +45,7 @@ test('changing a large cosmetic manifest to content enforces the incoming cap at
 });
 
 test('Studio class detection never follows a linked manifest', t => {
+  if (!requireFileSymlinks(t)) return;
   const { files, id, dir, manifest } = setup(t, 'content');
   const outside = path.join(path.dirname(dir), 'outside.json');
   fs.writeFileSync(outside, manifest);

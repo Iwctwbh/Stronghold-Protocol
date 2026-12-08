@@ -1,7 +1,7 @@
 import { Button, html } from './components.js';
 import { useRef, useState } from '../../vendor/hooks.module.js';
 import { t } from '../../../shared/i18n.js';
-import { ROOM_BOTS, LOG_INTERVALS } from '../../../shared/roomAi.js';
+import { ROOM_BOTS } from '../../../shared/roomAi.js';
 import { hasBrowserBot, readBrowserBot } from '../browserBots.js';
 
 const optionKey = (playerId, build) => playerId + ':' + build;
@@ -36,10 +36,6 @@ export function BotRoomSettings({ room, host, busy, request }) {
   return html`<div class="rs-bot-settings">
     <div class="rs-opts__row"><label><input type="checkbox" checked=${ai.forecast} disabled=${!host || busy}
       onChange=${e => request('room.setBotForecast', { on: e.currentTarget.checked })} /> ${t('AI 战前预演')}</label></div>
-    <div class="rs-opts__row"><label>${t('AI 操作与日志间隔')} <select value=${ai.interval} disabled=${!host || busy}
-      onChange=${e => request('room.setBotOpInterval', { ms: Number(e.currentTarget.value) })}>
-      ${LOG_INTERVALS.map(ms => html`<option key=${ms} value=${ms}>${ms} ms</option>`)}
-    </select></label></div>
   </div>`;
 }
 

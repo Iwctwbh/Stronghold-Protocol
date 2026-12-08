@@ -249,9 +249,11 @@ describe('round 87 lane h2 bindings', () => {
 });
 
 const INDEX = 'public/assets/local/fx/index.json';
+const extracted = fs.existsSync(INDEX) ? JSON.parse(fs.readFileSync(INDEX, 'utf8')) : null;
+const current = extracted?.projectiles?.projectile_chr_mantra_s3_2;
 
-describe('round 87 lane h2 against the extracted index', { skip: !fs.existsSync(INDEX) && 'no public/assets/local/fx/index.json' }, () => {
-  const idx = fs.existsSync(INDEX) ? JSON.parse(fs.readFileSync(INDEX, 'utf8')) : null;
+describe('round 87 lane h2 against the extracted index', { skip: !current && 'no current 真言 S3 record in public/assets/local/fx/index.json' }, () => {
+  const idx = current ? extracted : null;
   const reasons = (skillId, key) => {
     const plan = skillPlan(idx, null, skillId, { rec: { skillId, duration: 15, durationType: 'SECONDS' } });
     return plan.unmapped.filter((u) => u.key === key).map((u) => u.reason);

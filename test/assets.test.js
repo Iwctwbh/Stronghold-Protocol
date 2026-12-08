@@ -757,8 +757,15 @@ describe('generated manifest data/assets.json', () => {
   const haveManifest = existsSync(MANIFEST);
   const haveAssets = existsSync(ASSETS);
   const manifest = haveManifest ? JSON.parse(readFileSync(MANIFEST, 'utf8')) : null;
+  const installedAssetMarkers = [
+    join(ASSETS, 'spine', 'op', 'char_4078_bdhkgt', 'front', 'char_4078_bdhkgt.atlas'),
+    join(PUBLIC, 'fonts', 'fonts.css'),
+    join(ASSETS, 'audio', 'voice', 'jp', 'char_1037_amiya3', 'cn_019.mp3'),
+  ];
+  const haveInstalledAssets = haveAssets && installedAssetMarkers.every((file) => existsSync(file));
   const skip = !haveManifest ? 'data/assets.json not generated (run npm run assets)'
-    : !haveAssets ? 'public/assets missing (run npm run assets)' : false;
+    : !haveAssets ? 'public/assets missing (run npm run assets)'
+      : !haveInstalledAssets ? 'public/assets is incomplete (run npm run assets)' : false;
 
   /** Every '/assets/…' or '/fonts/…' URL in the manifest. */
   function urls(node, out = []) {

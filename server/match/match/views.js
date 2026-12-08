@@ -108,7 +108,7 @@ export class MatchViews {
       ...(this.gd.regulationBondDraw ? { bondDraw: 'regulation' } : {}),
       ...(this.bondChoice ? { bondChoice: { groups: this.bondChoice.groups.map(g => g.slice()), picked: this.bondChoice.picked } } : {}),
       bossId: this.bossId,
-      hiddenBossId: this.hiddenBossId,
+      ...(this.hiddenReached && { hiddenBossId: this.hiddenBossId }),
       bossRound: this.gd.bossRound,
       hiddenRound: this.gd.hiddenRound,
       bossPairs: this.bossWaves ? this.bossWaves.map(w => w.players.slice()) : this.bossPairs ? this.bossPairs.map(ids => ids.slice()) : null,

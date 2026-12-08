@@ -31,7 +31,11 @@ self.onmessage = async ({ data }) => {
       } catch { /* optional, untrusted telemetry */ }
     }
     self.postMessage({ id: data.observation.id, action, placement });
-  } catch {
-    self.postMessage({ error: true });
+  } catch (error) {
+    let message = 'worker-error';
+    try {
+      message = String(error?.message ?? error).slice(0, 160);
+    } catch { /* an unprintable thrown value is still an error */ }
+    self.postMessage({ error: true, message });
   }
 };

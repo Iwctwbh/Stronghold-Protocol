@@ -71,8 +71,9 @@ export function attachBrowserBots(net) {
     current.worker.terminate();
     slots.delete(seat);
   };
-  function reply(seat, id, action, placement) {
-    void net.request('g.aiAction', { seat, id, action, ...(placement && { placement }) }).catch(() => {});
+  function reply(seat, id, action, placement, failure) {
+    void net.request('g.aiAction', { seat, id, action, ...(placement && { placement }),
+      ...(failure && { failure: String(failure).slice(0, 160) }) }).catch(() => {});
   }
   function queue(current) {
     if (!current.ready) return;
@@ -109,17 +110,21 @@ export function attachBrowserBots(net) {
         if (data.ready) { local.ready = true; queue(local); return; }
         if (!data.error && data.id !== local.observation.id) return;
         clearTimeout(local.timer);
-        reply(seat, local.observation.id, data.error ? null : data.action, data.error ? undefined : data.placement);
+        reply(seat, local.observation.id, data.error ? null : data.action, data.error ? undefined : data.placement,
+          data.error ? data.message : undefined);
         if (data.error) stop(seat);
       };
-      local.worker.onerror = () => { reply(seat, local.observation.id, null); stop(seat); };
+      local.worker.onerror = () => { reply(seat, local.observation.id, null, undefined, 'worker-error'); stop(seat); };
       local.worker.postMessage(sources);
     }
     current.observation = current.window !== window && history.size
       ? { ...observation, battleHistory: [...history.values()] } : observation;
     current.window = window;
     clearTimeout(current.timer);
-    current.timer = setTimeout(() => { reply(seat, observation.id, null); stop(seat); }, Math.max(1, Math.min(8000, observation.context.budgetMs)));
+    current.timer = setTimeout(() => {
+      reply(seat, observation.id, null, undefined, 'worker-timeout');
+      stop(seat);
+    }, Math.max(1, Math.min(60000, observation.context.budgetMs)));
     queue(current);
   });
   net.on('m.aiDecisionEnd', ({ seat, window, reason }) => {

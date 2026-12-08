@@ -201,7 +201,7 @@ export class MatchWatch {
    * player's funds at the battle start) that no battle effect reads, so the replica still plays the same battle. The
    * other contentInfo counters stay: battle effects read them (sim/content: handUnits, roundStats.gainedChess).
    */
-  _spectatorSpec(f) {
+  _spectatorSpec(f, ownerId = null) {
     if (!f.spectatorSpec) {
       const s = f.spec;
       const strip = (p) => {
@@ -212,7 +212,9 @@ export class MatchWatch {
       };
       f.spectatorSpec = s && Array.isArray(s.players) ? { ...s, players: s.players.map(strip) } : s;
     }
-    return f.spectatorSpec;
+    if (!ownerId || !f.spectatorSpec?.players) return f.spectatorSpec;
+    return { ...f.spectatorSpec, players: f.spectatorSpec.players.map((player, i) =>
+      player?.playerId === ownerId ? f.spec.players[i] : player) };
   }
 
   /** Humans currently shown a field (its players and its watchers, spectator seats included). */

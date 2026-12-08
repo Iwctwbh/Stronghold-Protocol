@@ -14,6 +14,8 @@ import { auditSkill } from '../../tools/vfx-missing-fx.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const INDEX = path.join(ROOT, 'public/assets/local/fx/index.json');
 const HAS_INDEX = existsSync(INDEX);
+const EXTRACTED = HAS_INDEX ? JSON.parse(readFileSync(INDEX, 'utf8')) : null;
+const HAS_CURRENT = !!EXTRACTED?.projectiles?.projectile_enemy_mnctur_mark;
 
 const KEYS = [
   'enemy_wdrrl_skill_hit_01', 'enemy_wdrrl_skill_hit_rangre_01', 'dekght_2_skill_01_range',
@@ -236,8 +238,8 @@ describe('round 86 f6 enemy effects', () => {
   });
 });
 
-describe('round 86 f6 and the extracted index', { skip: !HAS_INDEX && 'no public/assets/local/fx/index.json' }, () => {
-  const idx = HAS_INDEX ? JSON.parse(readFileSync(INDEX, 'utf8')) : null;
+describe('round 86 f6 and the extracted index', { skip: !HAS_CURRENT && 'no current enemy projectile record in public/assets/local/fx/index.json' }, () => {
+  const idx = HAS_CURRENT ? EXTRACTED : null;
   const assets = () => 'ok';
   const row = (id, prefabKey) => ({ group: 'enemies', id, skill: { prefabKey, name: prefabKey } });
 

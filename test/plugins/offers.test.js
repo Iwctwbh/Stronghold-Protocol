@@ -16,6 +16,7 @@ import {
 } from '../../shared/plugins/offers.js';
 import { PLUGIN_OFFERS_MAX_WINDOW_SEC, PLUGIN_OFFER_SLOTS } from '../../shared/plugins/limits.js';
 import { readPluginFolder } from '../../server/plugins/registry.js';
+import { requireFileSymlinks } from '../helpers/platformCapabilities.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const tmpdir = (tag) => fs.mkdtempSync(path.join(os.tmpdir(), `sp-offers-${tag}-`));
@@ -253,6 +254,7 @@ test('registry reads and hashes both the declaration and transitive option sourc
 });
 
 test('registry rejects invalid option payloads, scripts, missing sources and escaping links', t => {
+  if (!requireFileSymlinks(t)) return;
   for (const cards of [[], [{ id: 'a' }], Array(129).fill({ id: 'a' }),
     ['a', 'b', 'c'].map(id => ({ id, name: id, desc: 'Grant', icon: 'https://invalid.test/image', apply: { funds: 1 } }))]) {
     const r = readPluginFolder(offerFolder(t, { cards }));

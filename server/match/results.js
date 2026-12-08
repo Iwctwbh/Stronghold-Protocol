@@ -152,8 +152,8 @@ export function buildResult(m, outcome) {
     // the default, so its result stays byte-identical
     ...(m.version ? { version: m.version } : {}),
     bossId: m.bossId,
-    hiddenBossId: m.hiddenBossId,
-    seed: m.seed,
+    ...(hiddenReached && { hiddenBossId: m.hiddenBossId }),
+    ...(!m.opts?.liveRoom && { seed: m.seed }),
     durationMs: Math.max(0, m.sched.now() - m.startedAt),
     players: rows,
   };

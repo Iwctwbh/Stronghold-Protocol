@@ -6,11 +6,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { ROOT, TEST_FILES } from '../tools/ci.mjs';
 import { SHARD_COUNT, shardsOf } from '../tools/ci-shards.mjs';
-import { runArgs } from '../tools/test-run.mjs';
+import { FULL_TEST_CONCURRENCY, runArgs } from '../tools/test-run.mjs';
 
 test('SHARD unset: node --test over TEST_FILES, the globs the runner expands itself', () => {
-  assert.deepEqual(runArgs({}), ['--test', ...TEST_FILES]);
-  assert.deepEqual(runArgs({ SHARD: '' }), ['--test', ...TEST_FILES], 'an empty SHARD is no shard');
+  assert.deepEqual(runArgs({}, ROOT, 8), ['--test', ...TEST_FILES]);
+  assert.deepEqual(runArgs({ SHARD: '' }, ROOT, 8), ['--test', ...TEST_FILES], 'an empty SHARD is no shard');
+  assert.deepEqual(runArgs({}, ROOT, 64), ['--test', `--test-concurrency=${FULL_TEST_CONCURRENCY}`, ...TEST_FILES],
+    'a wide local host does not run the performance files under every logical CPU at once');
 });
 
 test("SHARD=n: exactly that shard's files, and the shards together are the whole suite", () => {
@@ -37,7 +39,7 @@ test('JUNIT: a report beside the normal output, and nothing extra without it', (
     '--test-reporter=junit', '--test-reporter-destination=junit-a.xml',
   ], 'the reporters come before the files: node ignores a --test-reporter after a positional test file');
   assert.deepEqual(args.slice(5), split.files[1], 'and the files are still exactly that shard');
-  assert.deepEqual(runArgs({}), ['--test', ...TEST_FILES], 'no JUNIT, no reporter arguments');
+  assert.deepEqual(runArgs({}, ROOT, 8), ['--test', ...TEST_FILES], 'no JUNIT, no reporter arguments');
 });
 
 test('the command line: --list prints the files of the run, and a bad SHARD exits 2', () => {

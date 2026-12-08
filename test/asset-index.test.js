@@ -15,6 +15,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createAssetIndex, hash16 } from '../server/http/assetIndex.js';
 import { rewriteManifest, relOf } from '../server/http/assetViews.js';
 import { startServer } from '../server/index.js';
+import { linkDirectory } from './helpers/platformCapabilities.js';
 
 const sha16 = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 16);
 const IMMUTABLE = 'public, max-age=31536000, immutable';
@@ -51,7 +52,7 @@ describe('the asset index', () => {
       'public/assets/char/a.png': a, 'public/assets/spine/x/x.atlas': b, 'public/assets/.hidden': 'h', 'public/assets/.git/obj': 'o',
       'public/fonts/f.woff2': 'font', 'public/js/app.js': 'not indexed', 'elsewhere/linked/l.png': 'linked',
     });
-    fs.symlinkSync(path.join(dir, 'elsewhere/linked'), path.join(dir, 'public/assets/link'), 'dir');
+    linkDirectory(path.join(dir, 'elsewhere/linked'), path.join(dir, 'public/assets/link'));
     const cacheFile = path.join(dir, '.cache/asset-hashes.json');
     try {
       const idx = createAssetIndex({ publicDir: path.join(dir, 'public'), cacheFile, delayMs: 0 });

@@ -15,6 +15,7 @@ import {makeBattle} from '../helpers/battleHarness.js';
 import {buildBattleSpec,resultDigest} from '../../server/sim/spec.js';
 import {DATA_SHIM_JS} from '../../server/http/static.js';
 import {createTrustedRuntime} from '../../server/plugins/trustedRuntime.js';
+import {linkDirectory} from '../helpers/platformCapabilities.js';
 const quiet={info(){},warn(){},error(){}};
 const timeout=(ms)=>new Promise((_,reject)=>{const timer=setTimeout(()=>reject(new Error('timeout')),ms);timer.unref();});
 function template(f){
@@ -85,7 +86,7 @@ test('CLI test runs the template harness with composed data',t=>{
  fs.mkdirSync(path.join(dir,'test'));let source=fs.readFileSync('plugins/_template/script/test/guard.test.js','utf8');
  source=source.replace('../../../test/helpers/battleHarness.js',pathToFileURL(path.join(ROOT,'test/helpers/battleHarness.js')).href);
  fs.writeFileSync(path.join(dir,'test/guard.test.js'),source);
- fs.symlinkSync(path.join(ROOT,'data'),path.join(f.root,'data'));fs.symlinkSync(path.join(ROOT,'server'),path.join(f.root,'server'));fs.symlinkSync(path.join(ROOT,'shared'),path.join(f.root,'shared'));
+ linkDirectory(path.join(ROOT,'data'),path.join(f.root,'data'));linkDirectory(path.join(ROOT,'server'),path.join(f.root,'server'));linkDirectory(path.join(ROOT,'shared'),path.join(f.root,'shared'));
  // This explicit local command ignores both server mode and the pin (even after test files changed).
  fs.writeFileSync(path.join(f.pluginsDir,'config.json'),JSON.stringify({trusted:{'script-demo':'wrong-pin'}}));
  const env={...process.env,SP_PLUGIN_SCRIPTS:'sandbox'};delete env.NODE_TEST_CONTEXT;

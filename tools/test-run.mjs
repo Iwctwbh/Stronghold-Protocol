@@ -11,10 +11,16 @@
 // of files and not a glob. SHARD unset (or empty) means the full run: that is what `npm run ci` and a local `npm test` do.
 
 import { spawnSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOT, TEST_FILES } from './ci.mjs';
 import { SHARD_COUNT, shardsOf, testFileList } from './ci-shards.mjs';
+
+// The unsharded local suite includes wall-clock performance guards. Leaving node --test at the host's 64-way
+// availableParallelism() makes those guards race every other file and measure scheduler pressure rather than the sim.
+// CI already partitions the same files into independent shards, so the cap applies only when this runner is unsharded.
+export const FULL_TEST_CONCURRENCY = 16;
 
 /**
  * The arguments `node` is started with: `--test` and the files of the run.
@@ -26,14 +32,17 @@ import { SHARD_COUNT, shardsOf, testFileList } from './ci-shards.mjs';
  * @param {string} [root]
  * @returns {string[]}
  */
-export function runArgs(env = process.env, root = ROOT) {
+export function runArgs(env = process.env, root = ROOT, parallelism = os.availableParallelism()) {
   const shard = env.SHARD;
   // the reporters must come before the file list: node ignores a --test-reporter after a positional test file
   const reporters = env.JUNIT
     ? ['--test-reporter=spec', '--test-reporter-destination=stdout',
       '--test-reporter=junit', `--test-reporter-destination=${env.JUNIT}`]
     : [];
-  if (shard === undefined || shard === '') return ['--test', ...reporters, ...TEST_FILES];
+  if (shard === undefined || shard === '') {
+    const cap = parallelism > FULL_TEST_CONCURRENCY ? [`--test-concurrency=${FULL_TEST_CONCURRENCY}`] : [];
+    return ['--test', ...cap, ...reporters, ...TEST_FILES];
+  }
   if (!/^\d+$/.test(shard) || Number(shard) >= SHARD_COUNT) {
     throw new Error(`SHARD=${shard}: expected 0..${SHARD_COUNT - 1} (or unset for the whole suite)`);
   }

@@ -519,9 +519,11 @@ describe('bindings name the projectiles the sweep looks for', () => {
 });
 
 const INDEX = 'public/assets/local/fx/index.json';
+const extracted = fs.existsSync(INDEX) ? JSON.parse(fs.readFileSync(INDEX, 'utf8')) : null;
+const current = extracted?.projectiles?.projectile_chr_mantra_s3_2;
 
-describe('round 88 lane g2 against the extracted index', { skip: !fs.existsSync(INDEX) && 'no public/assets/local/fx/index.json' }, () => {
-  const idx = fs.existsSync(INDEX) ? JSON.parse(fs.readFileSync(INDEX, 'utf8')) : null;
+describe('round 88 lane g2 against the extracted index', { skip: !current && 'no current orbit/bounce record in public/assets/local/fx/index.json' }, () => {
+  const idx = current ? extracted : null;
 
   test('the orbit and bounce records still say what the player reads', () => {
     const talent = idx.projectiles.projectile_chr_cetsyr_talent;

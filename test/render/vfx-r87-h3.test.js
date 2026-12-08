@@ -15,6 +15,8 @@ import { fxSpec } from '../../public/js/render/fx/kinds.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const INDEX = path.join(ROOT, 'public/assets/local/fx/index.json');
 const HAS_INDEX = existsSync(INDEX);
+const EXTRACTED = HAS_INDEX ? JSON.parse(readFileSync(INDEX, 'utf8')) : null;
+const HAS_CURRENT = !!EXTRACTED?.projectiles?.projectile_enemy_mnctur_mark;
 
 const HIT = 'enemy_lfkght_skill_01_hit';
 const CHAIN = 'enemy_achunt_chain_hit';
@@ -164,8 +166,8 @@ describe('round 87 h3 enemy hits', () => {
   });
 });
 
-describe('round 87 h3 and the extracted index', { skip: !HAS_INDEX && 'no public/assets/local/fx/index.json' }, () => {
-  const idx = HAS_INDEX ? JSON.parse(readFileSync(INDEX, 'utf8')) : null;
+describe('round 87 h3 and the extracted index', { skip: !HAS_CURRENT && 'no current enemy projectile record in public/assets/local/fx/index.json' }, () => {
+  const idx = HAS_CURRENT ? EXTRACTED : null;
   const assets = () => 'ok';
   const row = (id, prefabKey, group = 'enemies') => ({ group, id, skill: { prefabKey, name: prefabKey } });
   const reason = (id, prefabKey, key) => skillPlan(idx, id, prefabKey).unmapped.find((u) => u.key === key)?.reason;

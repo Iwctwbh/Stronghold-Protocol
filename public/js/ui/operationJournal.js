@@ -56,6 +56,7 @@ const kinds = {
 
 const fallbackReason = {
   yield: N_('客户端交回操作'), timeout: N_('客户端超时'), disconnect: N_('客户端掉线'), limit: N_('本次动作达到上限'),
+  error: N_('客户端策略异常'),
 };
 const enemyName = id => data.lookup('enemies', id)?.name || id;
 
@@ -98,7 +99,6 @@ function commandTargetLabel(target) {
 
 export function AiJournalPanel({ bot, journal }) {
   const [selected, setRound] = useState(null);
-  const [visible, setVisible] = useState(null);
   const [position, setPosition] = useState(null);
   const drag = useRef(null);
   const resize = useRef(null);
@@ -108,18 +108,6 @@ export function AiJournalPanel({ bot, journal }) {
   const index = Math.max(0, selected === null ? all.length - 1 : all.findIndex(x => x.round === selected));
   const page = all[index];
   const entries = page?.events?.filter(e => e.playerId === id) ?? [];
-  const paced = selected === null && journal?.interval > 0;
-  const scope = id + ':' + page?.round;
-  const cursor = visible?.scope === scope ? visible.n : entries.at(-1)?.n;
-  const next = entries.find(e => e.n > cursor);
-  useEffect(() => {
-    if (!paced || !next) return;
-    const timer = setTimeout(() => setVisible({ scope, n: next.n }), journal.interval);
-    return () => clearTimeout(timer);
-  }, [paced, next?.n, scope, journal?.interval]);
-  useEffect(() => {
-    if (visible?.scope !== scope && cursor !== undefined) setVisible({ scope, n: cursor });
-  }, [scope, cursor, visible?.scope]);
   if (!bot || !journal || !page) return null;
   const strategy = bot.clientStrategy ? bot.clientStrategy.name + ' ' + bot.clientStrategy.version : bot.botStrategy;
   function start(e) {
@@ -168,8 +156,8 @@ export function AiJournalPanel({ bot, journal }) {
     <nav aria-label=${t('回合')}><button type="button" disabled=${index === 0} onClick=${() => setRound(all[index - 1].round)}>${t('上一回合')}</button>
       <b>R${page.round}</b><button type="button" disabled=${index >= all.length - 1} onClick=${() => setRound(index + 1 === all.length - 1 ? null : all[index + 1].round)}>${t('下一回合')}</button>
       ${selected === null ? null : html`<button type="button" class="gm-journal-current" onClick=${() => setRound(null)}>${t('当前回合')}</button>`}</nav>
-    <ol>${entries.filter(e => !paced || e.n <= cursor).map(e => html`<li key=${e.n}>
-      <span>${eventLabel(e)} ${e.kind === 'clientFallback' && fallbackReason[e.reason] ? t(fallbackReason[e.reason]) : entryName(e)}${e.commandTarget ? ' → ' + commandTargetLabel(e.commandTarget) : ''}${e.targetId && e.outcome !== 'merged' ? ' → ' + (e.targetName || data.lookup('chess', e.targetId)?.name || e.targetId) : ''} ${e.level ? 'Lv.' + e.level : ''} ${e.price != null && !(e.kind === 'shop' && e.funds != null) ? e.price + ' ' + t('资金') : ''} ${e.to?.area === 'board' ? '(' + e.to.row + ', ' + e.to.col + ') ' + (e.dir || e.to.dir || '') : ''}</span>
+    <ol>${entries.map(e => html`<li key=${e.n}>
+      <span>${eventLabel(e)} ${e.kind === 'clientFallback' && fallbackReason[e.reason] ? t(fallbackReason[e.reason]) : entryName(e)}${e.commandTarget ? ' → ' + commandTargetLabel(e.commandTarget) : ''}${e.targetId && e.outcome !== 'merged' ? ' → ' + (e.targetName || data.lookup('chess', e.targetId)?.name || e.targetId) : ''} ${e.level ? 'Lv.' + e.level : ''} ${e.price != null && !(e.kind === 'shop' && e.funds != null) ? e.price + ' ' + t('资金') : ''} ${e.to?.area === 'board' ? '(' + e.to.row + ', ' + e.to.col + ') ' + (e.dir || e.to.dir || '') : ''}${e.detail ? ' · ' + e.detail : ''}</span>
       ${e.coin != null ? html`<span> · ${t('赏金 {coin}', { coin: e.coin })}</span>` : null}
       ${e.gain != null ? html`<span> +${e.gain} ${t('资金')}</span>` : null}
       ${e.funds != null ? html`<span> · ${e.kind === 'shop' ? t('目前资金') : t('剩余资金')} ${e.funds}</span>` : null}

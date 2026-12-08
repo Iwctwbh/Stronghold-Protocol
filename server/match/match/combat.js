@@ -4,7 +4,6 @@
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
 import { PHASE, GEO } from '../../../shared/constants.js';
-import { deriveSeed } from '../../sim/rng.js';
 import { buildBattleSpec } from '../../sim/spec.js';
 import { withBounties } from '../waves.js';
 import { planUnite } from '../unite.js';
@@ -73,7 +72,7 @@ export class MatchCombat {
     if (preview) this.dispatcher.dispatch(ps, 'onBattleStart', ev);
     else this.dispatch(ps, 'onBattleStart', ev);
     return {
-      seed: deriveSeed(this.seed, `n:${this.round}:${ps.seat}`),
+      seed: this.battleSeed(`n:${this.round}:${ps.seat}`),
       kind: 'normal',
       modeId: this.modeId,
       round: this.round,

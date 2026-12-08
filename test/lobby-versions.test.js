@@ -677,6 +677,7 @@ test('startMatch: a version room plays in its version host (version + requireCs)
   assert.equal(cs, CS['act2autochess@V2_1']);
   assert.equal(opts.version, 'act2autochess@V2_1');
   assert.equal(opts.requireCs, true);
+  assert.equal(opts.liveRoom, true);
   assert.equal(opts.cs, cs);
   assert.equal(Object.hasOwn(opts, 'kitted'), false, 'kitted only with gameplay plugins');
   assert.equal(opts.data, getVersionData('act2autochess@V2_1'));
@@ -687,8 +688,9 @@ test('startMatch: a version room plays in its version host (version + requireCs)
   ok(h.lobby.start(q));
   assert.equal(hosted.length, 1);
   const keys = Object.keys(Rec.last).sort();
-  assert.deepEqual(keys, ['aiPicksLast', 'broadcast', 'cs', 'data', 'difficulty', 'hostId', 'log', 'matchNo', 'mode', 'modeId', 'now', 'onEnd',
-    'playerDecisionTimeScale', 'publishJournal', 'roomCode', 'seats', 'seed', 'send', 'spectators']);
+  assert.equal(Rec.last.liveRoom, true);
+  assert.deepEqual(keys, ['aiPicksLast', 'broadcast', 'cs', 'data', 'difficulty', 'hostId', 'liveRoom', 'log', 'matchNo', 'mode', 'modeId', 'now', 'onEnd',
+    'playerDecisionTimeScale', ...(h.lobby.journalSink ? ['publishJournal'] : []), 'roomCode', 'seats', 'seed', 'send', 'spectators']);
   // a version room without a version host, and the real Match class: never in this process
   const lone = new Lobby({ registry: new SessionRegistry(), log: quiet, content: { cs: VANILLA }, getData, versions: versionStub() });
   const s = lone.registry.create('C');

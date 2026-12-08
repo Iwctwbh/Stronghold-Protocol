@@ -1,26 +1,40 @@
 import { APP_VERSION } from '../../shared/constants.js';
 import { C2S } from '../../shared/protocol.js';
-import { DEFAULT_LOG_INTERVAL } from '../../shared/roomAi.js';
 import { DEFAULT_VERSION } from '../../shared/versions.js';
 
-const recorded = new Set('g.bondGroup g.infoReady g.rerollVote g.band g.bandSkip g.diyBring g.buy g.sell g.move g.refresh g.freeze g.levelUp g.equip g.unequip g.art g.destroy g.reward g.choice g.command g.commandChoice g.offer g.offerRefresh g.ready g.autoplay g.pause g.spectatorReady'.split(' '));
+const recorded = new Set('g.bondGroup g.aiLoadout g.infoReady g.rerollVote g.band g.bandSkip g.diyBring g.buy g.sell g.move g.refresh g.freeze g.levelUp g.equip g.unequip g.art g.destroy g.reward g.choice g.command g.commandChoice g.offer g.offerRefresh g.ready g.autoplay g.pause g.spectatorReady'.split(' '));
 const maxEvents = 512;
 const maxRounds = 64;
 const maxReplayBytes = 2 * 1024 * 1024;
 const maxReplayFields = 160;
 const humanSeatEvents = new WeakSet();
-const exportOnly = new Set(['placementDecision', 'rejectedMove']);
+const exportOnly = new Set(['g.aiLoadout', 'placementDecision', 'rejectedMove']);
+const privateMarket = new Set('g.buy g.refresh g.freeze g.levelUp g.reward g.offer g.offerRefresh g.commandChoice buy shop refresh commandRefresh freeze level commandPick'.split(' '));
 
-function omitPrivateShop({ funds, slots, ...event }) {
+function isPrivateMarket(event) {
+  return privateMarket.has(event.kind) || (event.kind === 'g.choice' && event.action?.choiceId != null)
+    || (event.kind === 'reward' && event.source !== 'draft');
+}
+
+function omitPrivateEconomy(entry) {
+  const { funds, slots, price, gain, action, commandTarget, ...event } = entry;
   void funds;
   void slots;
-  return event;
+  void price;
+  void gain;
+  if (isPrivateMarket(entry)) {
+    const { n, seat, playerId, phase, round, at, actor, kind } = event;
+    return { n, seat, playerId, phase, round, at, actor, kind };
+  }
+  const safeAction = action?.target?.slot != null ? { t: action.t, effectId: action.effectId } : action;
+  return { ...event, ...(safeAction && { action: safeAction }),
+    ...(commandTarget && commandTarget.kind !== 'shop' && { commandTarget }) };
 }
 
 function exportEvent(event) {
   if (!humanSeatEvents.has(event)) return event;
-  // Effects may gain a final balance after effect(), e.g. a command that awards funds.
-  return { ...omitPrivateShop(event), ...(event.effects && { effects: event.effects.map(omitPrivateShop) }) };
+  const { effects, ...details } = event;
+  return { ...omitPrivateEconomy(details), ...(effects && !isPrivateMarket(event) && { effects: effects.map(omitPrivateEconomy) }) };
 }
 
 function input(msg) {
@@ -38,11 +52,11 @@ function input(msg) {
 }
 
 export class MatchJournal {
-  constructor(match, interval) {
+  constructor(match) {
     this.match = match;
     this.startedAt = new Date(match.startedAt).toISOString();
     this.endedAt = null;
-    this.interval = interval ?? DEFAULT_LOG_INTERVAL;
+    this.interval = 0;
     this.seq = 0;
     this.dropped = 0;
     this.active = null;
@@ -143,7 +157,8 @@ export class MatchJournal {
 
   bossPool(msg, fields) {
     if (this.replayBossPool.length >= 2048) { this.droppedPoolSamples++; return; }
-    const elapsed = Object.fromEntries(fields.filter(f => f.cc).map(f => [f.fieldId, this.match._fieldElapsed(f)]));
+    const elapsed = Object.fromEntries(fields.map(f => [f.fieldId, f.cc ? this.match._fieldElapsed(f) : f.battle?.time])
+      .filter(([, time]) => Number.isFinite(time)));
     this.replayBossPool.push({ round: this.match.round, hp: msg.hp, teamLp: msg.teamLp, acked: msg.acked, elapsed });
   }
 

@@ -15,6 +15,8 @@ import { UF } from '../../shared/constants.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const INDEX = path.join(ROOT, 'public/assets/local/fx/index.json');
+const EXTRACTED = existsSync(INDEX) ? JSON.parse(readFileSync(INDEX, 'utf8')) : null;
+const HAS_CURRENT = !!EXTRACTED?.projectiles?.projectile_chr_aglna2_s3_aura;
 
 const ZEBRA = 'zebra_buff_01';
 const VARKIS = 'varkis_skill_02_shield_1';
@@ -279,8 +281,8 @@ describe('round 87 lane h1', () => {
   });
 });
 
-describe('round 87 lane h1 against the extracted index', { skip: !existsSync(INDEX) && 'no public/assets/local/fx/index.json' }, () => {
-  const idx = existsSync(INDEX) ? JSON.parse(readFileSync(INDEX, 'utf8')) : null;
+describe('round 87 lane h1 against the extracted index', { skip: !HAS_CURRENT && 'no current 和弦 S3 record in public/assets/local/fx/index.json' }, () => {
+  const idx = HAS_CURRENT ? EXTRACTED : null;
   const reason = (id, key) => {
     const plan = skillPlan(idx, null, id, { rec: { duration: 10, durationType: 'SECONDS', skillId: id } });
     return plan.unmapped.filter((u) => u.key === key).map((u) => u.reason);

@@ -415,9 +415,10 @@ describe('round 86 lane f5', () => {
   });
 
   const F5_INDEX = new URL('../../public/assets/local/fx/index.json', import.meta.url);
-  // local art: absent on CI
-  test('the real index preloads every 机械师 S3 trail and its landing hit', { skip: !existsSync(F5_INDEX) && 'no public/assets/local/fx/index.json' }, () => {
-    const idx = JSON.parse(readFileSync(F5_INDEX, 'utf8'));
+  const extracted = existsSync(F5_INDEX) ? JSON.parse(readFileSync(F5_INDEX, 'utf8')) : null;
+  const current = extracted?.projectiles?.token_mcnist_mcgraf_skill_03_trail_01_left;
+  test('the real index preloads every 机械师 S3 trail and its landing hit', { skip: !current && 'no current 机械师 S3 record in public/assets/local/fx/index.json' }, () => {
+    const idx = extracted;
     const keys = new Set(bindingKeys(idx, 'skchr_mcnist_3'));
     for (const k of Object.values(TRAILS)) assert.ok(keys.has(k), k);
     assert.ok(keys.has(HIT));

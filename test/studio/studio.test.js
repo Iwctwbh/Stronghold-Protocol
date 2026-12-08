@@ -22,6 +22,7 @@ import { printBanner } from '../../server/http/boot.js';
 import { unzipFiles, zipFiles } from '../../server/plugins/zip.js';
 import { listPluginFiles, readPluginFolder, WALK_LIMITS } from '../../server/plugins/registry.js';
 import { buildPluginLock, zipPlugin } from '../../server/plugins/pack.js';
+import { linkDirectory, requireFileSymlinks } from '../helpers/platformCapabilities.js';
 import { png, skel, atlas, writePlugin, cosmetic } from '../helpers/pluginFixtures.js';
 
 const req = (remoteAddress, headers = {}) => ({ socket: { remoteAddress }, headers: { host: 'localhost:3000', ...headers } });
@@ -70,7 +71,8 @@ test('gate: loopback and private networks with a local Host name; a public clien
   assert.equal(isStudioChange({ headers: { host: 'localhost:3000', 'x-sp-studio': '1', 'sec-fetch-site': 'cross-site' } }), false);
 });
 
-test('files: confined to plugins/<id>/ — ids, paths, links, types, sizes; a write is atomic', () => {
+test('files: confined to plugins/<id>/ — ids, paths, links, types, sizes; a write is atomic', t => {
+  if (!requireFileSymlinks(t)) return;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-studio-files-'));
   try {
     const plugins = path.join(dir, 'plugins');
@@ -95,7 +97,7 @@ test('files: confined to plugins/<id>/ — ids, paths, links, types, sizes; a wr
     fs.mkdirSync(outside);
     fs.writeFileSync(path.join(outside, 'secret.png'), 'secret');
     fs.symlinkSync(path.join(outside, 'secret.png'), path.join(plugins, 'ab', 'link.png'));
-    fs.symlinkSync(outside, path.join(plugins, 'ab', 'out'));
+    linkDirectory(outside, path.join(plugins, 'ab', 'out'));
     assert.equal(code(() => f.stat('ab', 'link.png')), 'PLUGIN_STUDIO_PATH:403');
     assert.equal(code(() => f.write('ab', 'link.png', png())), 'PLUGIN_STUDIO_PATH:403');
     assert.equal(code(() => f.write('ab', 'out/new.png', png())), 'PLUGIN_STUDIO_PATH:403');
@@ -107,7 +109,7 @@ test('files: confined to plugins/<id>/ — ids, paths, links, types, sizes; a wr
     const real = path.join(dir, 'elsewhere');
     fs.mkdirSync(real);
     fs.writeFileSync(path.join(real, 'secret.json'), '{"s":"SECRET"}');
-    fs.symlinkSync(real, path.join(plugins, 'linked'));
+    linkDirectory(real, path.join(plugins, 'linked'));
     for (const fn of [() => f.root('linked'), () => f.stat('linked', 'secret.json'), () => f.resolve('linked', 'secret.json'), () => f.write('linked', 'a.png', png()),
       () => f.remove('linked', 'secret.json'), () => f.list('linked'), () => f.readSidecar('linked', '.studio.json'), () => f.writeSidecar('linked', '.studio.json', Buffer.from('{}')),
       () => f.moveOut('linked', 'secret.json')]) {
@@ -356,7 +358,14 @@ describe('the studio over HTTP', () => {
     assert.equal(fs.existsSync(path.join(tmp, 'x.png')), false);
   });
 
-  test('links put into a plugin folder by hand: nothing is read or written through them (plugin.json, an overlay file, the lock, the studio\'s note, plugins/_moved)', async () => {
+  test('links put into a plugin folder by hand: nothing is read or written through them (plugin.json, an overlay file, the lock, the studio\'s note, plugins/_moved)', async t => {
+    if (!requireFileSymlinks(t)) {
+      const seeded = await call('POST', '/studio/api/plugins', {
+        template: 'art', id: 'lnk-files', name: 'x', target: 'operator:char_102_texas',
+      });
+      assert.equal(seeded.status, 201);
+      return;
+    }
     const outside = path.join(tmp, 'outside');
     fs.mkdirSync(outside, { recursive: true });
     const SECRET = '{"name":"SECRET-NAME","chars":"SECRET-VALUE"}';
@@ -406,7 +415,7 @@ describe('the studio over HTTP', () => {
     // plugins/_moved a link to a folder outside: a file is never moved through it
     fs.writeFileSync(path.join(dir, 'notes.psd'), 'x');
     fs.rmSync(path.join(plugins, '_moved'), { recursive: true, force: true });
-    fs.symlinkSync(outside, path.join(plugins, '_moved'));
+    linkDirectory(outside, path.join(plugins, '_moved'));
     r = await call('POST', '/studio/api/plugins/lnk-files/fix', { code: 'PLUGIN_FILE_TYPE', file: 'notes.psd' });
     assert.deepEqual([r.status, r.body.error], [403, 'PLUGIN_STUDIO_PATH']);
     assert.ok(fs.existsSync(path.join(dir, 'notes.psd')), 'the file stays where it was');
@@ -438,7 +447,7 @@ describe('the studio over HTTP', () => {
     const target = path.join(tmp, 'linked-target');
     writePlugin(target, cosmetic({ assets: { chars: { char_102_texas: { avatar: 'a.png' } } } }), { 'a.png': png(4, 4, [9, 9, 9, 255]), 'secret.json': '{"s":"LEAK-JSON"}', 'notes.txt': 'LEAK-TXT' });
     const before = fs.readdirSync(target).sort();
-    fs.symlinkSync(target, path.join(plugins, 'linked-skin'));
+    linkDirectory(target, path.join(plugins, 'linked-skin'));
     srv.packs.rescan();
     const leaks = (b) => /LEAK/.test(Buffer.isBuffer(b) ? b.toString('latin1') : JSON.stringify(b));
     const NO = {};

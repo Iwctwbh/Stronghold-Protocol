@@ -97,15 +97,13 @@ export class MatchClientCombat {
   }
 
   /**
-   * b.start of a field for one recipient (`watch`: not a player of the field). Whoever is not one of the field's players
-   * — a spectator seat, an eliminated player, a living teammate watching from another field (PR #971) — gets the spec
-   * without the players' funds (_spectatorSpec); everything a battle reads stays, so the replica plays the same battle.
+   * b.start of a field for one recipient. A field player can see their own funds.
    */
   _startMsg(f, pid, { watch = false } = {}) {
     const outsider = this.spectators.has(pid) || !(Array.isArray(f.players) && f.players.includes(pid));
     return {
       t: 'b.start', battleId: f.battleId, fieldId: f.fieldId, kind: f.kind,
-      spec: outsider ? this._spectatorSpec(f) : f.spec,
+      spec: this._spectatorSpec(f, outsider ? null : pid),
       authoritative: !!(!f.done && !f.verifyJob && f.mode === 'client' && f.authority === pid && !watch),
       startAt: f.startAt, serverNow: this.sched.now(), elapsed: Math.round(this._fieldElapsed(f) * 1000) / 1000,
       speed: this.gameSpeed, watch: !!watch, done: !!f.done,
