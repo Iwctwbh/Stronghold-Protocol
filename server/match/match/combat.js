@@ -5,13 +5,15 @@
 
 import { PHASE, GEO } from '../../../shared/constants.js';
 import { deriveSeed } from '../../sim/rng.js';
+import { buildBattleSpec } from '../../sim/spec.js';
 import { withBounties } from '../waves.js';
 import { planUnite } from '../unite.js';
 import { FieldRunner, DeadBattle } from '../fields.js';
-import { DELAYS } from './common.js';
+import { DELAYS, applyTempLayers } from './common.js';
 import { previewPlayer } from '../preview.js';
 import { morphBattleOpt } from '../../../shared/plugins/rules.js';
 import { reconcileCommandChests } from '../bandCommands.js';
+import { battleProgress } from '../../sim/spec.js';
 
 export class MatchCombat {
   /** Construct a battle; a constructor failure yields a finished stand-in (clean result) and is logged. */
@@ -43,7 +45,18 @@ export class MatchCombat {
     return out;
   }
 
-  _normalBattle(ps) { return this.newBattle(this._normalOpts(ps)); }
+  _journalBattleOptions(opts, boss = null) {
+    try {
+      this.journal.battle(buildBattleSpec({ ...opts, ...morphBattleOpt(this.rules), content: this.battleContent,
+        boss, cs: this.cs, vs: this.vs, version: this.data.config?.version?.id }));
+    } catch (error) { this.reportError('journal replay field', error); }
+  }
+
+  _normalBattle(ps) {
+    const opts = this._normalOpts(ps);
+    this._journalBattleOptions(opts);
+    return this.newBattle(opts);
+  }
 
   /** Battle options of a player's normal field (after the onBattleStart handlers). */
   _normalOpts(ps, { preview = false, board = ps.board } = {}) {
@@ -88,7 +101,23 @@ export class MatchCombat {
     this.deadline = this.sched.instant ? 0 : this.sched.now() + Math.round((limit / this.gameSpeed) * 1000);
     this._defaultWatch();
     this.markPublic();
-    this.runner = new FieldRunner(this, this.fields, { onDone: (runner) => this.combatDone(runner) });
+    // Live pending LP is min(cap, counted leaks), the same number _pendingLpView publishes. A client-combat
+    // field (f.cc) has no server battle to read; the client's b.progress is the authority there.
+    const pending = new Map();
+    this.runner = new FieldRunner(this, this.fields, {
+      onTick: (runner) => {
+        let changed = false;
+        for (const f of runner.fields) {
+          if (!f.live || f.cc) continue;
+          const loss = Math.min(this.gd.lpCapPerRound, battleProgress(f.battle).leaks);
+          if (loss === (pending.get(f.fieldId) ?? 0)) continue;
+          pending.set(f.fieldId, loss);
+          changed = true;
+        }
+        if (changed) this.markPublic();
+      },
+      onDone: (runner) => this.combatDone(runner),
+    });
     this.runner.start();
   }
 
@@ -154,7 +183,12 @@ export class MatchCombat {
         this.lastResults.set(pid, pp || { killed: 0, total: 0, leaked: [], perfect: true, layerGains: {}, coins: 0, damageDealt: 0, unitsEnd: [], unitStats: [] });
         // the views show the layers the battle reached until settle() makes them persistent (DESIGN §20.15)
         const ps = this.players.get(pid);
-        if (ps) reconcileCommandChests(ps, pp);
+        if (ps) {
+          reconcileCommandChests(ps, pp);
+          this.journal.combat(ps, f.fieldId, res, pp);
+          applyTempLayers(this.gd, ps, pp);
+          ps.dirty();
+        }
         const gains = pp && pp.layerGains && typeof pp.layerGains === 'object' ? pp.layerGains : null;
         if (ps && gains && Object.keys(gains).length) { ps.pendingLayerGains = { ...gains }; ps.dirty(); }
       }

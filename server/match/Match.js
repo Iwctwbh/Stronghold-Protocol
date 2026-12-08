@@ -204,6 +204,8 @@
 //   views.js         m.public (statuses, field progress, pendingLp / uniteLeft), the nextEnemies preview, the prep
 //                    scout's m.field
 //   watch.js         spectator seats, g.watch, who is shown which field, resend on reconnect, prep-scout pushes
+//   peek.js          g.peek / m.peek: the 「同盟盟约速查」 flyout's roster channel (every other seat's on-field operator
+//                    ids + elite flags while the flyout is open; per-seat deltas on flush)
 //   intents.js       the g.* / b.* router, emotes, AI 托管, g.unitStats
 //   pause.js         the solo pause
 //   phases.js        INFO_CHECK, BAND_DRAFT (the strategy draft), CUSTOM_CHECK (选择自编, when diyBringLimits is set), BATTLE_CHECK, ROUND_START
@@ -241,11 +243,14 @@ import { MatchInfra } from './match/infra.js';
 import { MatchMessaging } from './match/messaging.js';
 import { MatchViews } from './match/views.js';
 import { MatchWatch } from './match/watch.js';
+import { MatchPeek } from './match/peek.js';
 import { MatchIntents } from './match/intents.js';
 import { MatchPause } from './match/pause.js';
 import { MatchPhases } from './match/phases.js';
 import { MatchSetupVote } from './match/setupVote.js';
 import { MatchSpDraft } from './match/spDraft.js';
+import { BrowserBotDriver } from './browserDriver.js';
+import { MatchJournal } from './matchJournal.js';
 import { MatchPrep } from './match/prep.js';
 import { MatchCombat } from './match/combat.js';
 import { MatchClientCombat } from './match/clientCombat.js';
@@ -258,7 +263,6 @@ import { installTestTrace } from './testTrace.js';
 import { MatchTestCommands } from './match/testCommands.js';
 import { MatchOffers } from './match/offers.js';
 import { createExternalAI } from './llmGate.js';
-import { ClientAi } from './clientAi.js';
 
 export { FLOW_TICKER_PRIORITY, DELAYS, BAND_TURN_SECONDS } from './match/common.js';
 
@@ -352,12 +356,12 @@ export class Match {
     this.dispatcher = new EffectDispatcher(this, this.registry);
     this.BattleClass = typeof opts.BattleClass === 'function' ? opts.BattleClass : Battle;
     this.battleContent = opts.battleContent || 'full';
+    const decisionScale = opts.playerDecisionTimeScale;
+    this.playerDecisionTimeScale = Number.isFinite(decisionScale) && decisionScale > 0 && decisionScale <= 1000 ? decisionScale : 1;
     this.timerScale = Number.isFinite(opts.timerScale) && opts.timerScale >= 0 ? opts.timerScale : 1;
     this.gameSpeed = Number.isFinite(opts.combatSpeed) && opts.combatSpeed > 0 ? Math.min(opts.combatSpeed, 200) : GAME_SPEED;
     /** layouts a bot rehearses per prep with the real simulation (bot.js; 0 = heuristic placement only) */
-    this.botRehearsal = Number.isInteger(opts.botRehearsal) && opts.botRehearsal >= 0 ? Math.min(opts.botRehearsal, 8) : BOT_REHEARSAL_DEFAULT;
-    this.botForecastEnabled = opts.botForecastEnabled !== false;
-    if (!this.botForecastEnabled) this.botRehearsal = 0;
+    this.botRehearsal = opts.botForecast === false ? 0 : Number.isInteger(opts.botRehearsal) && opts.botRehearsal >= 0 ? Math.min(opts.botRehearsal, 8) : BOT_REHEARSAL_DEFAULT;
     this.bot = getBotStrategy(opts.botStrategy ?? env('SP_BOT_STRATEGY'));
     /** per-seat overrides of this.bot (seat → strategy; empty by default — botFor) */
     this.seatBots = getBotStrategySeats(opts.botStrategySeats ?? env('SP_BOT_STRATEGY_SEATS'));
@@ -367,7 +371,7 @@ export class Match {
      * Offer a bot's layout rehearsal to the current host's browser (DESIGN §14): `opts.botRehearsalDelegate`, default
      * off, env SP_BOT_REHEARSAL=host. The server simulates a rehearsal the host did not answer (see MatchRehearsal).
      */
-    this.botRehearsalDelegate = this.botForecastEnabled && (opts.botRehearsalDelegate != null ? !!opts.botRehearsalDelegate : envBotRehearsal());
+    this.botRehearsalDelegate = opts.botRehearsalDelegate != null ? !!opts.botRehearsalDelegate : envBotRehearsal();
     /** wall-clock ms the host has to answer a delegated rehearsal (engine option: tests shorten it) */
     this.botRehearsalDelegateMs = Number.isFinite(opts.botRehearsalDelegateMs) && opts.botRehearsalDelegateMs > 0 ? opts.botRehearsalDelegateMs : REHEARSAL_ANSWER_MS;
     /** the room's current host (opts.hostId; server/lobby.js room.hostId — setHost follows a migration) */
@@ -495,10 +499,6 @@ export class Match {
 
     this.phase = PHASE.LOBBY;
     this.round = 0;
-    this.spectatorReady = null;
-    this.botOps = [];
-    this.botOpsHistory = [];
-    this.botOpSeq = 0;
     this.deadline = 0;
     /** Final Assault / Hidden Core: ms epoch when the overtime drain starts (m.public.overtimeAt) */
     this.overtimeAt = 0;
@@ -563,13 +563,16 @@ export class Match {
     // so one callback cannot run to HARD_CAP_SECONDS. Virtual time stays unbounded (the defaults
     // above). The input journal records the steps that callback took; replay stops there.
     this.externalAI = createExternalAI(this, opts);
-    this.clientAi = !this.test && this.mode === 'coop' && opts.clientAi?.length ? new ClientAi(this, opts.clientAi) : null;
+    this.browserBots = opts.browserBots?.length ? new BrowserBotDriver(this, opts.browserBots) : null;
+    this.journal = new MatchJournal(this, opts.botLogInterval);
+    this.roundControllers = Array.isArray(opts.roundControllers) ? new Set(opts.roundControllers.filter(id => this.spectators.has(id))) : null;
+    this.roundConfirmations = null;
     if (this.test && opts.journal !== false) installTestTrace(this, opts);
   }
 }
 
 // the method modules, in this order (a name defined twice is an error, never a silent override)
-for (const part of [MatchPlatform, MatchInfra, MatchMessaging, MatchViews, MatchWatch, MatchIntents, MatchPause, MatchPhases, MatchSetupVote, MatchSpDraft, MatchPrep, MatchCombat, MatchClientCombat, MatchRehearsal, MatchReports, MatchUnite, MatchBoss, MatchSettle, MatchTestCommands, MatchOffers]) {
+for (const part of [MatchPlatform, MatchInfra, MatchMessaging, MatchViews, MatchWatch, MatchPeek, MatchIntents, MatchPause, MatchPhases, MatchSetupVote, MatchSpDraft, MatchPrep, MatchCombat, MatchClientCombat, MatchRehearsal, MatchReports, MatchUnite, MatchBoss, MatchSettle, MatchTestCommands, MatchOffers]) {
   for (const key of Reflect.ownKeys(part.prototype)) {
     if (key === 'constructor') continue;
     if (Object.prototype.hasOwnProperty.call(Match.prototype, key)) throw new Error(`Match.${String(key)} is defined twice`);

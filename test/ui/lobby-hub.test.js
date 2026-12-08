@@ -146,6 +146,13 @@ const ally = (props) => AllianceSelect({
   onJoin: () => {}, onSpectate: () => {}, recent: [], marks: [], focusKey: true, ...props,
 });
 
+test('选择同盟方式：观战提示说明席位不限，不再按旧服务器人数上限显示', () => {
+  const tip = (props) => byClass(ally(props), 'join-spectate')[0].props.title;
+  assert.ok(tip({}).includes('人数不限'), tip({}));
+  assert.ok(tip({ maxSpectators: 6 }).includes('人数不限'), 'legacy spectator metadata no longer caps the UI');
+  assert.ok(!tip({}).includes('最多'), tip({}));
+});
+
 test('选择同盟方式: 创建同盟 creates the room at once at the remembered difficulty (changed in the room); the test-room box in test mode', () => {
   const calls = [];
   const v = ally({ onCreate: (...a) => calls.push(['create', ...a]), difficulty: 'HARD' });
@@ -268,7 +275,8 @@ test('成就统计 window (screens/stats.js AchievementDialog): the project Moda
   assert.match(dlg, /openStats\(/);
   assert.doesNotMatch(dlg, /loadStats\(/);
   // the lineup's portraits, 自选 units and gear: nothing on the lobby path loads chess / items / backups
-  assert.match(dlg, /useData\('config', 'bands', 'bonds', 'assets', 'chess', 'items', 'backups'\)/);
+  // (and the local-client manifest: 规程's banner art, §37.399)
+  assert.match(dlg, /useData\('config', 'bands', 'bonds', 'assets', 'chess', 'items', 'backups', 'local'\)/);
   // no gameplay-plugin match in the peak or the strategy marks (checklist §二.6), like the tallies (aggregateStats)
   assert.match(dlg, /achievementRecords\(records\)/);
   assert.match(dlg, /highestBondRecord\(official\)/);

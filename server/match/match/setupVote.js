@@ -34,6 +34,7 @@ export class MatchSetupVote {
       proposerId: playerId,
       voters: humans.map((p) => p.playerId),
       agreed: new Set([playerId]),
+      decisionTotalSeconds: this.decisionTotalSeconds,
       remainingMs: this.deadline > 0 ? Math.max(1, this.deadline - now) : 0,
     };
     this.cancel(this._infoAdvanceTimer);
@@ -74,6 +75,7 @@ export class MatchSetupVote {
     if (this.phase === PHASE.INFO_CHECK && !this.disposed && !this.ended) {
       if (vote.remainingMs > 0) {
         this.deadline = this.sched.now() + vote.remainingMs;
+        this.decisionTotalSeconds = vote.decisionTotalSeconds;
         this._phaseTimer = this.later(vote.remainingMs, () => {
           this._phaseTimer = null;
           this.enterBandDraft();

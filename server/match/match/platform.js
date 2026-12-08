@@ -35,10 +35,20 @@ export class MatchPlatform {
    * @returns {{ ok: true } | { error: string, detail?: string }}
    */
   handle(playerId, msg) {
+    if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return fail(ERR.BAD_MSG);
     const ps = this.players.get(playerId) || this.spectators.get(playerId);
     if (!ps || ps.isBot || ps.left) return fail(ERR.NOT_IN_ROOM);
-    if (msg.t === 'g.aiAction') return this.clientAi?.receive(playerId, msg) ?? fail(ERR.BAD_TARGET);
-    return this._handleSeatIntent(ps, msg);
+    if (msg.t === 'g.botOpsExport' && !this.disposed) {
+      this.sendTo(playerId, { t: 'm.botOpsExport', log: this.journal.snapshot() });
+      return OK;
+    }
+    if (this.disposed || this.ended) return this._handleSeatIntent(ps, msg);
+    if (msg.t === 'g.aiAction') {
+      let reply = fail(ERR.INTERNAL);
+      this.guard(() => { reply = this.browserBots?.receive(playerId, msg) ?? fail(ERR.BAD_TARGET); });
+      return reply;
+    }
+    return this._handleSeatIntent(ps, msg, { actor: 'human' });
   }
 
   /**
@@ -103,10 +113,9 @@ export class MatchPlatform {
   }
 
   /** Shared human / external-AI semantic validation and dispatch. C2S schema: net.js / the adapter. */
-  _handleSeatIntent(ps, msg) {
-    // Spectators can ready the next round in a manually paced room.
-    const spectatorControl = this.opts.manualRounds && msg?.t === 'g.spectatorReady';
-    if (ps.spectator && msg?.t !== 'g.watch' && !spectatorControl) {
+  _handleSeatIntent(ps, msg, attribution = null) {
+    // a spectator seat only watches (the platform routes nothing else of it)
+    if (ps.spectator && !['g.watch', 'g.spectatorReady'].includes(msg?.t)) {
       // g.test shares the host's rate bucket (applyTestCommand audits SPECTATOR after the stamp).
       if (this.test && msg?.t === 'g.test') {
         let res;
@@ -126,7 +135,7 @@ export class MatchPlatform {
     if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string' || !GAME_TYPES.has(msg.t)) return fail(ERR.BAD_MSG);
     let res;
     try {
-      res = this._handle(ps, msg);
+      res = this.journal.observe(ps, attribution, msg, () => this._handle(ps, msg));
     } catch (e) {
       this.reportError(`handle ${msg.t}`, e);
       res = fail(ERR.INTERNAL);
@@ -198,16 +207,11 @@ export class MatchPlatform {
   }
 
   onDisconnect(playerId) {
-    const spectator = this.spectators.get(playerId);
-    if (spectator) {
-      this.guard(() => this.clientAi?.disconnect(playerId));
-      return;
-    }
+    this.browserBots?.disconnect(playerId);
     const ps = this.players.get(playerId);
     if (!ps || ps.isBot || this.disposed) return;
     this.guard(() => {
       ps.connected = false;
-      this.clientAi?.disconnect(playerId);
       // A disconnected human's silence is never consent to a new setup.
       this.cancelSetupVote();
       // a paused solo battle resumes (the server takes the field over; nobody is left to resume it)
@@ -215,17 +219,19 @@ export class MatchPlatform {
       if (this.clientCombat) this._authorityLost(ps, 'disconnect');
       // a rehearsal this host was running falls back to the server (DESIGN §14; a no-op without tasks)
       this._rehearsalHostChanged();
+      // 速查订阅不跨连接存活（重连后由 g.peek 重新打开）
+      this._peekForget(playerId);
       this.markPublic();
     });
   }
 
   onReconnect(playerId) {
+    this.browserBots?.reconnect(playerId);
     const ps = this.players.get(playerId);
     if (!ps || ps.isBot || ps.left || this.disposed) return;
     this.guard(() => {
       const was = ps.connected;
       ps.connected = true;
-      this.clientAi?.reconnect(playerId);
       this._resync(ps);
       if (!was) this.markPublic();
     });
@@ -257,6 +263,7 @@ export class MatchPlatform {
   }
 
   onLeave(playerId) {
+    this.browserBots?.disconnect(playerId);
     const ps = this.players.get(playerId);
     if (!ps || ps.isBot || ps.left || this.disposed) return;
     this.guard(() => {
@@ -266,8 +273,8 @@ export class MatchPlatform {
       this._rerollStartAt.delete(playerId);
       ps.connected = false;
       ps.autoplay = false;
-      this.clientAi?.disconnect(playerId);
       this.watchers.delete(playerId);
+      this._peekForget(playerId);
       if (this.ended) return;
       this._resume();
       if (this.clientCombat) this._authorityLost(ps, 'left');
@@ -337,7 +344,7 @@ export class MatchPlatform {
     if (this.disposed) return;
     this.disposed = true;
     this.externalAI?.close();
-    this.clientAi?.close();
+    this.browserBots?.close();
     if (this.runner) { try { this.runner.stop(); } catch { /* ignore */ } }
     this._stopClientCombat();
     this._cancelRehearsal();

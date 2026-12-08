@@ -29,6 +29,7 @@ import { recordId, selfRowOf, loadStats, isModdedRecord, recordsOfSeason } from 
 import { UnofficialMark, VersionTag, isModdedRoom } from '../ui/pluginTag.js';
 import { shownVersion, seasonOf } from '../versions.js';
 import { TestMark } from '../ui/testConsole.js';
+import { JournalControls } from '../ui/operationJournal.js';
 import { ladderName } from '../ui/hud.js';
 import { ResultView, resultBonds } from './result.js';
 import { DIFFICULTY_NAMES, DIFFICULTY_COLORS } from '../../../shared/constants.js';
@@ -551,17 +552,6 @@ function TeamCard({ p, i, gd, self, victory, raw }) {
   </article>`;
 }
 
-function downloadBotOps(log) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(log, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = ['stronghold-ai', log.roomCode, Date.now()].filter(Boolean).join('-') + '.json';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
-}
-
 function TeamPage({ r, res, gd, myId, at: when, content, backLabel, onBack, onDetail, version = null }) {
   const rounds = useCountUp(r.roundsPassed, { ms: 900, delay: 450 });
   const backRef = useRef(null);
@@ -577,10 +567,6 @@ function TeamPage({ r, res, gd, myId, at: when, content, backLabel, onBack, onDe
     <div class="steam__bg" aria-hidden="true"><${Sprite} k=${`settle/settlemen_teamshow_${bg}`} /></div>
     <div class="settle__stage">
       <${Logo} />
-      ${res?.botOpsExport ? html`<button type="button" class="sbtn sbtn--ghost steam__export" data-testid="export-bot-ops"
-        onClick=${() => downloadBotOps(res.botOpsExport)}>
-        <${SettleButtonArt} ghost=${true} /><span>${t('导出 AI 操作日志')}</span>
-      </button>` : null}
       <div class="steam__cards" style=${`--n:${r.players.length}`}>
         ${r.players.length ? r.players.map((p, i) => html`<${TeamCard} key=${p.playerId} p=${p} i=${i} gd=${gd} self=${p.playerId === myId} victory=${r.victory} raw=${rawOf(p.playerId)} />`)
           : html`<p class="steam__none">${t('暂无结算数据')}</p>`}
@@ -639,6 +625,7 @@ export function SettleFlow({ res, pub = null, myId = null, content = null, backL
     ${page === 'intro' ? html`<${SettleIntro} players=${r.players} myId=${myId} lose=${lose} onDone=${() => setPage('self')} />` : null}
     ${page === 'self' ? html`<${SelfPage} r=${r} res=${res} raw=${rawSelf} self=${self} gd=${gd} prog=${prog} content=${content} version=${version} onNext=${() => setPage('team')} />` : null}
     ${page === 'team' ? html`<${TeamPage} r=${r} res=${res} gd=${gd} myId=${myId} at=${ctx.at} content=${content} version=${version} backLabel=${backLabel} onBack=${onBack} onDetail=${() => setDetail(true)} />` : null}
+    ${page !== 'intro' && res?.botOpsExport ? html`<${JournalControls} location="settlement" log=${res.botOpsExport} />` : null}
     ${detail ? html`<div class="settle__detail" data-testid="settle-detail">
       <${ResultView} res=${res} pub=${pub} myId=${myId} quiet=${true} slot=${false} content=${content} version=${version} backLabel=${t('返回')} onBack=${() => setDetail(false)} /></div>` : null}
   </div>`;

@@ -373,6 +373,9 @@ test('#2 E2E (co-op 绝境, the players\' case): the real R3 draft is an officia
       } else h.sched.runNext();
     }
     assert.ok(picked, 'the human picked');
+    const pickLog = m.journal.snapshot().rounds.find(r => r.round === 3).events
+      .find(e => e.playerId === 'p_0' && e.action?.t === 'g.choice');
+    assert.equal(pickLog?.effects?.[0]?.coin, picked.coin);
     const b = h.ps('p_0').bounties.find((x) => x.card.effectId === picked.id);
     assert.ok(b, 'the picker holds the bounty');
     h.drive(() => m.phase === PHASE.ROUND_START && m.round === 6, { ready: true });

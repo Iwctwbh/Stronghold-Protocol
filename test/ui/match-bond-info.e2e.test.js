@@ -43,7 +43,14 @@ for (const [engine, executablePath] of [
       await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.match-bond-modal')).opacity) > .99);
       assert.equal(await page.$eval(`${card} .bpop__name`, e => e.textContent), expected.name);
       assert.equal(await page.$eval(card, e => e.getAttribute('aria-modal')), 'true');
-      assert.ok((await page.$$eval(`${card} .bpop__member.is-banned`, es => es.map(e => e.textContent))).some(t => t.includes(expected.bannedName)));
+      // the card lists every member, the banned one greyed and marked 本局禁用 (§37.457, the owner 2026-12-04: as the 盟约
+      // periods drew it; from 2026-11-10 (PR #923, §37.258) the list had left 本局禁用 operators out)
+      const members = await page.$$eval(`${card} .bpop__member`, es => es.map(e => ({
+        text: e.textContent, banned: e.classList.contains('is-banned'), dim: !!e.querySelector('.square-op-thumb.is-dim'), x: !!e.querySelector('.bpop__ban'),
+      })));
+      const ban = members.filter(m => m.text.includes(expected.bannedName));
+      assert.ok(members.length > 1 && ban.length === 1 && ban[0].banned && ban[0].dim && ban[0].x, `members ${JSON.stringify(members)}`);
+      assert.equal(members.filter(m => m.banned).length, 1, 'only the banned operator is marked');
     };
     const checkSize = async label => {
       const rect = await page.$eval(card, e => {
@@ -95,7 +102,8 @@ for (const [engine, executablePath] of [
     await page.waitForFunction(id => window.__MOCK__.store.get().match.field?.fieldId === `n:${id}`, {}, mate.id);
     await page.click('[data-testid="check-player"]'); await showCard(chip);
     assert.equal(await page.$eval(card, e => e.dataset.owner), mate.name);
-    assert.match(await page.$eval(`${card} .bpop__facts`, e => e.textContent), /43/);
+    // the watched player's layers sit in the card's own corner since PR #923 (§37.258), no longer in the facts line
+    assert.match(await page.$eval(`${card} .bpop__layers`, e => e.textContent), /43/);
     await page.screenshot({ path: path.join(out, `${engine}-watched.png`) });
     await page.keyboard.press('Escape'); await page.waitForSelector(card, { hidden: true });
 
@@ -151,7 +159,8 @@ for (const [engine, executablePath] of [
       return page.$eval(card, e => e.textContent);
     };
     const before = await openDisc('.brief-bond[data-bond="yanShip"] button.bond');
-    assert.match(before, /当前效果/);
+    // the effect text (PR #923, §37.258, dropped the separate 当前效果 block; the bond's effect text stays)
+    assert.ok((await page.$eval(`${card} .bpop__desc`, e => e.textContent.trim())).length > 0, 'the effect text');
     assert.doesNotMatch(before, /本模式下该盟约不会激活|仍可能因所属的其他盟约出现|该核心盟约的干员无法出现/);
     await page.keyboard.press('Escape'); await page.waitForSelector(card, { hidden: true });
     await page.evaluate(() => {

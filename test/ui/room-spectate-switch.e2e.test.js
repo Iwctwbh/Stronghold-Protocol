@@ -37,7 +37,7 @@ for (const [engine, executablePath] of engines) test(`${engine}: a waiting-room 
     await host.open();
     await host.enter('凯尔希');
     const room = await host.createCoop();
-    assert.equal(await host.page.$eval('[data-testid="room-spectate"]', (b) => b.disabled), false, 'the host can use a vacant spectator seat');
+    assert.equal(await host.page.$eval('[data-testid="room-spectate"]', (b) => b.disabled), true, 'last human stays seated');
     await guest.open(`?room=${room.code}`);
     await guest.enter('阿米娅');
     await waitRole(guest, false);
@@ -65,27 +65,22 @@ for (const [engine, executablePath] of engines) test(`${engine}: a waiting-room 
     await waitHost(guest);
     assert.match(await guest.page.$eval('.seat.is-me .rseat__said', (el) => el.textContent), /待命中/);
     assert.equal(await host.page.$('[data-testid="room-spectate"]'), null);
-    const importer = '.specbar__import input[webkitdirectory]';
-    await host.page.waitForSelector(importer, { visible: true });
-    assert.equal(await host.page.$eval(importer, (input) => {
-      const box = input.getBoundingClientRect();
-      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === input;
-    }), true, 'the import control is clickable above the room background');
     await host.shot('watching');
 
     await host.click('.specbar button', '入座');
     await waitRole(host, false);
-    await host.page.waitForSelector(importer, { visible: true });
     assert.equal(await host.page.evaluate(() => {
       const s = globalThis.__SP__.store.get(); return s.room.seats.find((p) => p?.playerId === s.me.playerId).ready;
     }), false);
     await waitHost(guest);
 
-    // The same spectator slots stay visible and reachable on a short landscape viewport.
+    // Both roles expose reachable, non-overlapping controls on a short landscape viewport: there the empty 观战席 line
+    // gives its room to the seats and 转为观战 is the eye on one's own card (§37.117; the bar's button is hidden)
     for (const client of [host, guest]) {
       await client.page.setViewport({ width: 844, height: 390 });
       await sleep(500);
-      const geometry = await client.page.$eval('[data-testid="room-spectate"]', (el) => {
+      assert.equal(await client.page.$eval('[data-testid="room-spectate"]', (el) => el.checkVisibility()), false, 'the bar\'s button gives way');
+      const geometry = await client.page.$eval('[data-testid="seat-spectate"]', (el) => {
         const r = el.getBoundingClientRect(), foot = document.querySelector('.rs-foot').getBoundingClientRect();
         return { w: r.width, h: r.height, left: r.left, right: r.right, top: r.top, bottom: r.bottom, footTop: foot.top,
           width: innerWidth, height: innerHeight, scroll: document.documentElement.scrollHeight };
@@ -96,7 +91,7 @@ for (const [engine, executablePath] of engines) test(`${engine}: a waiting-room 
       assert.ok(geometry.scroll <= geometry.height + 1, JSON.stringify(geometry));
       await client.shot('mobile');
     }
-    await host.click('[data-testid="room-spectate"]');
+    await host.click('[data-testid="seat-spectate"]');
     await host.click('.modal__actions button', '转为观战');
     await waitRole(host, true);
     await host.shot('mobile-watching');

@@ -5,8 +5,6 @@ import { sha256Hex } from '../sha256.js';
 const { URL, TextEncoder, TextDecoder } = /** @type {any} */ (globalThis);
 const moduleUrl = /** @type {any} */ (import.meta).url;
 
-export const CLIENT_AI_LIMITS = Object.freeze({ files: 64, bytes: 6 * 1024 * 1024 });
-
 export const SANDBOX_LIMITS = Object.freeze({ files: 64, bytes: 1024 * 1024 }); // [ASSUMED] per plugin
 const denied = (code, detail) => Object.assign(new Error(`${code}: ${detail}`), { code });
 let initialized = false;
@@ -39,43 +37,9 @@ export async function initializeSandbox({ loadSES, loadMath = () => import('../.
   initialized = true;
 }
 
-function aiArrayTypes() {
-  const types = {};
-  const maxBytes = 1024 * 1024;
-  const getBufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
-  const getViewLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'length').get;
-  function check(length, elementBytes = 1) {
-    if (!Number.isSafeInteger(length) || length < 0 || length * elementBytes > maxBytes) throw denied('CLIENT_AI_ARRAY_LIMIT', 'allocation');
-    return length;
-  }
-  for (const name of ['Float64Array', 'Int32Array', 'Int16Array', 'Uint16Array', 'Uint8Array']) {
-    const Native = globalThis[name];
-    function Bounded(input, offset, length) {
-      if (typeof input === 'number') return new Native(check(input, Native.BYTES_PER_ELEMENT));
-      if (input instanceof ArrayBuffer) {
-        check(getBufferSize.call(input));
-        if (offset !== undefined) check(offset);
-        if (length !== undefined) check(length, Native.BYTES_PER_ELEMENT);
-        return new Native(input, offset, length);
-      }
-      const count = Array.isArray(input) ? input.length : ArrayBuffer.isView(input) ? getViewLength.call(input) : undefined;
-      const out = new Native(check(count, Native.BYTES_PER_ELEMENT));
-      for (let index = 0; index < count; index++) out[index] = input[index];
-      return out;
-    }
-    Object.defineProperty(Bounded, Symbol.hasInstance, { value: value => value instanceof Native });
-    types[name] = Bounded;
-  }
-  function BoundedBuffer(length) { return new ArrayBuffer(check(length)); }
-  Object.defineProperty(BoundedBuffer, Symbol.hasInstance, { value: value => value instanceof ArrayBuffer });
-  BoundedBuffer.isView = value => ArrayBuffer.isView(value);
-  return globalThis.harden({ ...types, ArrayBuffer: BoundedBuffer });
-}
-
-export function createPluginCompartment(sp, clientAi = false) {
+export function createPluginCompartment(sp, bindings = {}) {
   if (!initialized) throw denied('PLUGIN_SANDBOX_UNAVAILABLE', 'initializeSandbox first');
-  const math = clientAi ? globalThis.harden({ ...safeMath, exp: Math.exp, pow: Math.pow }) : safeMath;
-  const c = new globalThis.Compartment({ sp: globalThis.harden(sp), Math: math, ...(clientAi && aiArrayTypes()) });
+  const c = new globalThis.Compartment({ ...bindings, sp: globalThis.harden(sp), Math: safeMath });
   // [ASSUMED] No eval/Function/Promise: runtime source must not bypass the parsed synchronous module surface.
   // SES already omits host powers; explicitly shadow even its tamed Date and the child-Compartment constructor.
   for (const name of ['Date', 'performance', 'Intl', 'WeakRef', 'FinalizationRegistry', 'SharedArrayBuffer', 'Atomics',
@@ -105,19 +69,19 @@ export function resolveSandboxImport(specifier, referrer) {
 
 /**
  * A deliberately small, parsed ESM surface [ASSUMED]: static imports; const/function/class/default exports;
- * no cyclic graphs, mutable named exports, export-star, dynamic import, import.meta or async code.
- * Only the isolated client AI Worker accepts synchronous generators and **.
+ * no cyclic graphs, mutable named exports, export-star, dynamic import, import.meta, or async code.
+ * Gameplay plugins also disallow generators and ** because they run inside the deterministic engine.
  * No regex stripping of JavaScript. Unsupported syntax fails closed before ANY module is evaluated.
  * Module bodies are evaluated only by SES; this compiler never uses the host eval or Function.
  */
-function compileModule(source, parse, clientAi) {
+function compileModule(source, parse, browserBot = false) {
   const ast = parse(source, { ecmaVersion: 2022, sourceType: 'module' });
   const stack = [ast];
   while (stack.length) {
     const n = stack.pop();
     if (!n || typeof n !== 'object') continue;
     if (n.type === 'ImportExpression' || n.type === 'MetaProperty' || n.type === 'AwaitExpression' || n.async
-      || (!clientAi && (n.type === 'YieldExpression' || n.generator || n.operator === '**' || n.operator === '**='))) throw denied('PLUGIN_SANDBOX_SYNTAX', n.type);
+      || (!browserBot && (n.type === 'YieldExpression' || n.generator || n.operator === '**' || n.operator === '**='))) throw denied('PLUGIN_SANDBOX_SYNTAX', n.type);
     // No collisions with the wrapper's private bindings, including in shorthand properties and escaped identifiers.
     if (n.type === 'Identifier' && n.name.startsWith('__spSandbox')) throw denied('PLUGIN_SANDBOX_SYNTAX', 'reserved binding');
     for (const v of Object.values(n)) if (v && typeof v === 'object') {
@@ -163,48 +127,24 @@ function compileModule(source, parse, clientAi) {
 export function loadSandboxPlugin({ plugin, sp, parse }) {
   if (plugin?.class !== 'script') throw denied('PLUGIN_SANDBOX_CLASS', 'only script plugins enter SES');
   const entryPoints = plugin.entries || [plugin.entry];
-  const modules = new Map([['sp:sdk@1', globalThis.harden({ ...sp, default: sp, sp })]]);
-  const { compartment, namespaces } = loadSandboxModules(plugin.files, entryPoints, parse, sp, modules);
-  for (const entry of entryPoints) {
-    const setup = namespaces.get(entry)?.default;
-    if (typeof setup !== 'function') throw denied('PLUGIN_SANDBOX_SYNTAX', 'export default function setup(sp) required');
-    if (setup(sp)?.then) throw denied('PLUGIN_SANDBOX_SYNTAX', 'setup must be synchronous');
-  }
-  return compartment;
-}
-
-/** Load a decision function with no SDK endowment or host capabilities. */
-export function loadSandboxAiBot(sources, parse) {
-  const files = Object.fromEntries(Object.entries(sources).map(([file, source]) => {
-    const bytes = new TextEncoder().encode(source);
-    return [file, { bytes, sha256: sha256Hex(bytes) }];
-  }));
-  const { namespaces } = loadSandboxModules(files, ['bot.js'], parse, undefined, new Map(), true);
-  const decide = namespaces.get('bot.js')?.default;
-  if (typeof decide !== 'function') throw denied('PLUGIN_SANDBOX_SYNTAX', 'export default function decide(observation) required');
-  return decide;
-}
-
-function loadSandboxModules(files, entryPoints, parse, sp, modules, clientAi = false) {
-  const limits = clientAi ? CLIENT_AI_LIMITS : SANDBOX_LIMITS;
   if (!entryPoints.length || entryPoints.some(p => !localPath(p))) throw denied('PLUGIN_SANDBOX_IMPORT', 'invalid entry');
-  const entries = Object.entries(files || {});
-  if (!entries.length || entries.length > limits.files) throw denied('PLUGIN_SANDBOX_LIMIT', 'file count');
+  const entries = Object.entries(plugin.files || {});
+  if (!entries.length || entries.length > SANDBOX_LIMITS.files) throw denied('PLUGIN_SANDBOX_LIMIT', 'file count');
   const compiled = new Map();
   let total = 0;
   for (const [path, f] of entries) {
     if (!localPath(path)) throw denied('PLUGIN_SANDBOX_IMPORT', path);
     const source = f?.bytes;
-    if (!(source instanceof Uint8Array || Array.isArray(source)) || (total += source.length) > limits.bytes)
+    if (!(source instanceof Uint8Array || Array.isArray(source)) || (total += source.length) > SANDBOX_LIMITS.bytes)
       throw denied('PLUGIN_SANDBOX_LIMIT', 'source bytes');
     const bytes = source instanceof Uint8Array ? source : Uint8Array.from(source);
     if (sha256Hex(bytes) !== f.sha256) throw denied('PLUGIN_SANDBOX_HASH', path);
-    compiled.set(path, compileModule(new TextDecoder('utf-8', { fatal: true }).decode(bytes), parse, clientAi));
+    compiled.set(path, compileModule(new TextDecoder('utf-8', { fatal: true }).decode(bytes), parse));
   }
   // Check the entire graph before any setup code can register effects.
   const visiting = new Set(), order = [], seen = new Set();
   const visit = path => {
-    if (modules.has(path) || seen.has(path)) return;
+    if (path === 'sp:sdk@1' || seen.has(path)) return;
     if (visiting.has(path)) throw denied('PLUGIN_SANDBOX_IMPORT', 'cyclic imports');
     const m = compiled.get(path);
     if (!m) throw denied('PLUGIN_SANDBOX_IMPORT', path);
@@ -214,10 +154,56 @@ function loadSandboxModules(files, entryPoints, parse, sp, modules, clientAi = f
     visiting.delete(path); seen.add(path); order.push(path);
   };
   entryPoints.forEach(visit);
-  const compartment = createPluginCompartment(sp, clientAi);
+  const compartment = createPluginCompartment(sp);
+  const modules = new Map([['sp:sdk@1', globalThis.harden({ ...sp, default: sp, sp })]]);
   for (const path of order) modules.set(path, compartment.evaluate(compiled.get(path).code)(
     globalThis.harden(compiled.get(path).paths.map(p => modules.get(p)))));
-  return { compartment, namespaces: modules };
+  for (const entry of entryPoints) {
+    const setup = modules.get(entry)?.default;
+    if (typeof setup !== 'function') throw denied('PLUGIN_SANDBOX_SYNTAX', 'export default function setup(sp) required');
+    if (setup(sp)?.then) throw denied('PLUGIN_SANDBOX_SYNTAX', 'setup must be synchronous');
+  }
+  return compartment;
+}
+
+export function loadBotModules(sources, parse) {
+  const rows = Object.entries(sources);
+  if (!rows.length || rows.length > 64) throw denied('PLUGIN_SANDBOX_LIMIT', 'bot modules');
+  const encoder = new TextEncoder();
+  const compiled = new Map();
+  let total = 0;
+  for (const [path, source] of rows) {
+    if (!localPath(path) || typeof source !== 'string') throw denied('PLUGIN_SANDBOX_IMPORT', 'invalid bot path');
+    total += encoder.encode(source).length;
+    if (total > 6 * 1024 * 1024) throw denied('PLUGIN_SANDBOX_LIMIT', 'bot bytes');
+    compiled.set(path, compileModule(source, parse, true));
+  }
+  const order = [];
+  const visiting = new Set();
+  const done = new Set();
+  function visit(path) {
+    if (done.has(path)) return;
+    const entry = compiled.get(path);
+    if (!entry || visiting.has(path)) throw denied('PLUGIN_SANDBOX_IMPORT', 'missing or cyclic bot module');
+    visiting.add(path);
+    const dependencies = entry.deps.map(spec => resolveSandboxImport(spec, path));
+    dependencies.forEach(visit);
+    order.push([path, dependencies]);
+    visiting.delete(path);
+    done.add(path);
+  }
+  visit('bot.js');
+  // These are private in-memory buffers. Shared buffers and Atomics stay disabled.
+  const buffers = Object.fromEntries(['ArrayBuffer', 'DataView', 'Float64Array', 'Float32Array', 'Int32Array', 'Int16Array',
+    'Int8Array', 'Uint32Array', 'Uint16Array', 'Uint8Array'].map(key => [key, globalThis[key]]));
+  const compartment = createPluginCompartment(Object.freeze({}), buffers);
+  const loaded = new Map();
+  for (const [path, dependencies] of order) {
+    loaded.set(path, compartment.evaluate(compiled.get(path).code)(globalThis.harden(dependencies.map(key => loaded.get(key)))));
+  }
+  const decide = loaded.get('bot.js')?.default;
+  if (typeof decide !== 'function') throw denied('PLUGIN_SANDBOX_SYNTAX', 'bot.js must export decide');
+  return decide;
 }
 
 /** Low-level loader; the production descriptor adapter below supplies the SDK. */

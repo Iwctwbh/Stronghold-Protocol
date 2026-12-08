@@ -81,10 +81,6 @@ export function makeMatch(o = {}) {
     // bot layout rehearsal (extra simulated battles per bot prep) is off unless a test asks for it: it multiplies the
     // simulation work of full-match suites; test/match/bot.test.js covers it
     botRehearsal: o.botRehearsal ?? 0,
-    botForecastEnabled: o.botForecastEnabled,
-    manualRounds: o.manualRounds,
-    clientAi: o.clientAi,
-    botOpInterval: o.botOpInterval,
     botStrategy: o.botStrategy,
     botStrategySeats: o.botStrategySeats,
     externalAI: o.externalAI,

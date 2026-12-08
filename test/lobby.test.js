@@ -19,7 +19,7 @@ import { sanitizeName, TokenBucket, SessionRegistry, clientAddress, normalizeIp,
 import { StubMatch as Match } from '../server/match/StubMatch.js';
 import { Match as RealMatch } from '../server/match/Match.js';
 import { TestClient } from './helpers/wsClient.js';
-import { ERR, MAX_SEATS, MAX_SPECTATORS, PHASE, EMOTES } from '../shared/constants.js';
+import { ERR, MAX_SEATS, PHASE, EMOTES } from '../shared/constants.js';
 import { DEFAULT_VERSION, LOBBY_DEFAULT_VERSION, VERSIONS } from '../shared/versions.js';
 
 const CODE_RE = new RegExp(`^[${CODE_ALPHABET}]{4}$`);
@@ -539,26 +539,6 @@ describe('websocket lobby', () => {
   let pool;
   const cap = captureLog();
 
-  test('two client AI builds from one player keep independent seat assignments', async () => {
-    const host = await pool.player('Two builds');
-    await createRoom(host);
-    await expectOk(host, { t: 'room.addBot' });
-    await expectOk(host, { t: 'room.addBot' });
-    const room = await host.waitFor('room.state', state => state.seats.filter(seat => seat?.isBot).length === 2);
-    const gameVersion = room.version ?? DEFAULT_VERSION;
-    const first = 'a'.repeat(64);
-    const second = 'b'.repeat(64);
-    await expectOk(host, { t: 'room.aiRegister', id: 'first', name: 'First', version: '1.0.0', gameVersion, build: first });
-    await expectOk(host, { t: 'room.aiAssign', seat: 1, playerId: host.id, build: first });
-    await expectOk(host, { t: 'room.aiRegister', id: 'second', name: 'Second', version: '1.0.0', gameVersion, build: second });
-    await expectError(host, { t: 'room.aiAssign', seat: 2, playerId: host.id }, ERR.BAD_TARGET);
-    await expectOk(host, { t: 'room.aiAssign', seat: 2, playerId: host.id, build: second });
-    const state = await host.waitFor('room.state', joined => joined.clientAiSeats?.[2]?.build === second);
-    assert.deepEqual(state.clientAiPackages.map(plugin => plugin.build), [first, second]);
-    assert.equal(state.clientAiSeats[1].build, first);
-    assert.equal(state.clientAiSeats[2].build, second);
-  });
-
   before(async () => {
     // The healthz case below pins the unset default (every official version). Read that, then put the environment back.
     const saved = ['SP_VERSIONS', 'SP_VERSION_DEFAULT', 'SP_MAX_VERSION_HOSTS'].map((k) => [k, process.env[k]]);
@@ -802,7 +782,7 @@ describe('websocket lobby', () => {
   });
 
   // community report #26 (a remake feature): spectator seats — server/lobby.js header
-  test('spectator seats: join / cap / leave / host removal; never a player, never acting, never keeping a room', async () => {
+  test('spectator seats: join / leave / host removal; never a player, never acting, never keeping a room', async () => {
     const host = await pool.player('Host');
     const st = await createRoom(host);
     assert.deepEqual(st.spectators, []);
@@ -811,6 +791,8 @@ describe('websocket lobby', () => {
     const s1 = await pool.player('Watcher1');
     await expectOk(s1, { t: 'room.spectate', code: st.code.toLowerCase() });
     const v1 = await s1.waitFor('room.state', (s) => s.spectators.some((x) => x.playerId === s1.id));
+    assert.equal(v1.maxSpectators, undefined, 'the default seat count is left out of room.state (the client uses MAX_SPECTATORS)');
+    assert.equal(s1.welcome.maxSpectators, undefined, 'and out of the welcome');
     assert.deepEqual(v1.spectators, [{ playerId: s1.id, name: 'Watcher1', connected: true }]);
     assert.ok(!v1.seats.some((x) => x && x.playerId === s1.id), 'never in a player seat');
     await host.waitFor('room.state', (s) => s.spectators.length === 1);
@@ -823,12 +805,11 @@ describe('websocket lobby', () => {
       await expectError(s1, msg, ERR.NOT_HOST);
     }
     await expectError(s1, { t: 'g.ready', ready: true }, ERR.WRONG_PHASE);
-    // the cap; spectators never count toward the players: two player seats still free
+    // Spectators never count toward the players: two player seats still free.
     const s2 = await pool.player('Watcher2');
     await expectOk(s2, { t: 'room.spectate', code: st.code });
-    assert.equal(MAX_SPECTATORS, 2);
     const s3 = await pool.player('Watcher3');
-    await expectError(s3, { t: 'room.spectate', code: st.code }, ERR.ROOM_FULL);
+    await expectOk(s3, { t: 'room.spectate', code: st.code });
     await joinRoom(s3, st.code);
     await expectOk(host, { t: 'room.addBot' });
     const full = await host.waitFor('room.state', (s) => s.seats.every(Boolean));
@@ -880,6 +861,29 @@ describe('websocket lobby', () => {
     await expectOk(lone, { t: 'room.leave' });
     assert.equal((await s4.waitFor('room.closed')).reason, 'empty');
     await expectError(s4, { t: 'room.spectate', code: loneSt.code }, ERR.ROOM_NOT_FOUND);
+  });
+
+  test('the legacy spectator cap option does not limit this fork observer list', async () => {
+    const wide = await startServer({ port: 0, host: '127.0.0.1', quiet: true, maxSpectators: 4, MatchClass: Match });
+    const widePool = clientPool(() => `ws://127.0.0.1:${wide.port}/ws`);
+    try {
+      const host = await widePool.player('Host');
+      assert.equal(host.welcome.maxSpectators, 4);
+      const st = await createRoom(host);
+      assert.equal(st.maxSpectators, 4);
+      for (let i = 0; i < 5; i++) {
+        const watcher = await widePool.player(`Watcher${i}`);
+        await expectOk(watcher, { t: 'room.spectate', code: st.code });
+        // The seat broadcast waits on AI-handover reconcile, so the watcher's own room.state is the signal it landed.
+        await watcher.waitFor('room.state', (s) => s.spectators.some((x) => x.playerId === watcher.id), 8000);
+      }
+      const all = await host.waitFor('room.state', (s) => s.spectators.length === 5, 8000);
+      assert.equal(all.spectators.length, 5);
+      assert.equal(all.maxSpectators, 4);
+    } finally {
+      await widePool.closeAll();
+      await wide.close();
+    }
   });
 
   test('spectators during a match: broadcasts but no private view, join mid-match, only watching, reconnect gets the seat back', async () => {
@@ -1211,13 +1215,13 @@ describe('websocket lobby', () => {
       if (reply.t === 'error') assert.ok(Object.hasOwn(ERR, reply.code), reply.code);
       if (i % 50 === 0) await delay(30); // stay well under the rate limit
     }
-    for (const t of ['room.create', 'room.join', 'room.start', 'room.addBot', 'g.infoReady']) assert.ok(okCounts[t] > 0, `fuzz never succeeded at ${t}`);
+    for (const t of ['room.create', 'room.join', 'room.start', 'room.addBot', 'room.spectate']) assert.ok(okCounts[t] > 0, `fuzz never succeeded at ${t}`);
     // invariants
     const seen = new Set();
     for (const room of srv.lobby.rooms.values()) {
       const humans = room.activeHumans();
-      assert.ok(humans.length >= 1, `room ${room.code} has no humans`);
-      assert.ok(humans.some((h) => h.playerId === room.hostId), `room ${room.code} host is not an active human`);
+      assert.ok(room.hasPeople(), `room ${room.code} has no members`);
+      assert.ok([...humans, ...room.spectators].some(h => h.playerId === room.hostId), `room ${room.code} host is not a member`);
       if (room.mode === 'solo') assert.ok(room.seats.filter(Boolean).length === 1);
       room.seats.forEach((s, i) => { if (s) assert.equal(s.seat, i); });
       for (const h of humans) {
@@ -1227,8 +1231,8 @@ describe('websocket lobby', () => {
         assert.ok(sess, 'seated session exists');
         assert.equal(sess.roomCode, room.code);
       }
-      // spectator seats: capped, none in solo rooms, never also a player (here or elsewhere), never the host
-      assert.ok(room.spectators.length <= MAX_SPECTATORS, `room ${room.code} spectator cap`);
+      // Spectators do not occupy a player seat.
+      // Spectators do not occupy a player seat; this fork does not cap the observer list.
       if (room.mode === 'solo') assert.equal(room.spectators.length, 0, 'no spectator seat in a solo room');
       for (const sp of room.spectators) {
         assert.ok(!seen.has(sp.playerId), 'a spectator is seated (or spectating) twice');

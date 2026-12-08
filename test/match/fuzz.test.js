@@ -29,6 +29,7 @@ function randomIntent(rng, m, ps) {
   switch (t) {
     case 'g.test': return { t, cmd: 'funds', args: { amount: rng.int(100000) } };
     case 'g.bondGroup': return { t, idx: rng.int(2), setupRevision: m.setupRevision ?? 0 };
+    case 'g.aiLoadout': return { t, entries: {} };
     case 'g.infoReady': return { t, setupRevision: m.setupRevision ?? 0 };
     case 'g.rerollVote': return { t, voteId: m.setupVote?.id ?? 1 + rng.int(10), agree: rng() < 0.5 };
     case 'g.band': return { t, bandId: rng() < 0.8 ? rng.pick(BANDS) : rng.pick(['constructor', '__proto__', 'band_x', 'a'.repeat(64)]) };
@@ -46,8 +47,13 @@ function randomIntent(rng, m, ps) {
     case 'g.art': return { t, itemUid: uid(), row: rng.int(19), col: rng.int(21) };
     case 'g.reward': case 'g.choice': return { t, idx: rng.int(6) };
     case 'g.ready': return { t, ready: rng() < 0.4 };
+    case 'g.spectatorReady': return { t, round: Math.max(1, m.round ?? 1), on: rng() < 0.5 };
+    case 'g.aiAction': return { t, seat: rng.int(4), id: '00000000-0000-4000-8000-000000000001',
+      action: rng() < 0.5 ? null : { t: 'g.refresh' } };
     case 'g.emote': return { t, id: rng.pick(EMOTES) };
     case 'g.watch': return { t, fieldId: rng.pick(['n:p_0', 'n:p_1', 'n:ai_0', 'u', 'b1', 'b2', 'zz', '']) };
+    // 「同盟盟约速查」：浮窗会展开与收起；对局回一次快照或丢弃订阅
+    case 'g.peek': return { t, open: rng() < 0.5 };
     case 'g.autoplay': return { t, on: rng() < 0.05 };
     case 'g.pause': return { t, on: rng() < 0.5 };
     // the plugin interaction windows (PLUGIN API v2, docs/PLUGINS.md §10b): random ids and slots — no window of a

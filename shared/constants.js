@@ -5,7 +5,7 @@ import { N_ } from './i18n.js';
 export const PROTOCOL_VERSION = 1;
 /** Release version shown to players (title screen, server banner, /healthz). Kept equal to package.json "version"
  * (test/version.test.js); PROTOCOL_VERSION above is the separate wire-format number. */
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.4.2';
 /** A development build (the public `dev` branch): the title screen, the boot banner and the README say so, and
  * tools/package.mjs refuses to build a release zip from it without --allow-dev. */
 export const DEV_BUILD = /-dev$/.test(APP_VERSION);
@@ -25,8 +25,34 @@ export const MAX_SEATS = 4;
  * A spectator never counts as a player, may not act, and watches like an eliminated player (server/lobby.js spectate,
  * server/match/match/watch.js addSpectator).
  */
+/** Legacy default advertised to old clients. This fork accepts any number of spectators and does not enforce it. */
 export const MAX_SPECTATORS = 2;
-export const MAX_CLIENT_AI_PACKAGES = 8;
+
+/**
+ * The most spectator seats one server may offer (SP_MAX_SPECTATORS / lobby option `maxSpectators`).
+ * MAX_SPECTATORS stays the default. 0 is not "spectating off".
+ */
+export const SPECTATOR_SEATS_CAP = 8;
+
+/**
+ * A seat count the server may advertise (an integer in 1…SPECTATOR_SEATS_CAP), or null.
+ * @param {unknown} n
+ * @returns {number | null}
+ */
+export function acceptedSpectatorSeats(n) {
+  const v = typeof n === 'number' ? n : NaN;
+  return Number.isSafeInteger(v) && v >= 1 && v <= SPECTATOR_SEATS_CAP ? v : null;
+}
+
+/**
+ * The spectator seats to show or enforce: a configured count, otherwise MAX_SPECTATORS.
+ * An old server that omits the field, and an unusable value (0, junk, above the cap), both land here.
+ * @param {unknown} n
+ * @returns {number}
+ */
+export function spectatorSeatLimit(n) {
+  return acceptedSpectatorSeats(n) ?? MAX_SPECTATORS;
+}
 /**
  * The most candidate layouts one bot prep rehearses (server/match/bot.js arrangeSteps): up to 8 of its own plus the
  * other lineups' (Final Assault damage lineups and spaced plans, co-op alternatives); a delegated rehearsal's answer
@@ -196,7 +222,7 @@ export const ERR = Object.freeze({
   ALREADY: 'ALREADY',
   TEMP_NOT_EMPTY: 'TEMP_NOT_EMPTY',
   ELIMINATED: 'ELIMINATED',
-  SPECTATOR: 'SPECTATOR',         // a spectator seat only watches (MAX_SPECTATORS)
+  SPECTATOR: 'SPECTATOR',         // a spectator is not allowed to perform this action
   // room.setPlugins (DESIGN §32): a plugin this server has not installed; one a room cannot switch on in this version
   // (not a cosmetic or content plugin it loads, not of the room's scope, or not allowed by the server owner's
   // plugins/config.json); a requirement missing or out of range, or a load-order cycle; two plugins in conflict; a set

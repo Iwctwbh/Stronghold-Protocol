@@ -101,17 +101,20 @@ export function commandPlan(ps, skill, target, ctx) {
         const count = p.count ?? ps.gd.shopSlots(ps.shop.level).chess, ids = [];
         for (let i = 0; i < count; i++) { const id = ctx.rollChess(opts); if (id) ids.push(id); }
         if (b.key === 'skill_refresh_shop_high_tier' && ids.length < count) return null;
-        return { refreshesShop: true, apply: () => {
-          ps.rollShop();
+        return { apply: () => {
+          // [ASSUMED] Not a manual refresh (no onRefresh, so 佩佩's markSpecialRefresh does not run) and not a
+          // bondRefresh spend. The row shown is this command's picks; see rollShop skipBondRefresh.
+          ps.rollShop({ skipBondRefresh: true });
           const slots = slotsOf(ps);
           ids.forEach((id, i) => { if (slots[i] !== undefined) replace(ps, ctx, slots[i], id); });
+          ps.shopEvent?.('commandRefresh');
           // [ASSUMED] A command refresh is not a manual-refresh event (no extra refresh payment or trait triggers).
         } };
       }
       case 'skill_change_shop_equip': {
         const i = ps.shop.layout?.chess ?? ps.gd.shopSlots(ps.shop.level).chess;
         const id = ctx.rollItem({ maxTier: ps.shop.level, exclude: [ps.shop.slots[i]?.id].filter(Boolean) });
-        return id ? { refreshesShop: true, apply: () => ctx.setShopSlot(i, { kind: 'item', id, frozen: ps.shop.frozen }) } : null;
+        return id ? { apply: () => ctx.setShopSlot(i, { kind: 'item', id, frozen: ps.shop.frozen }) } : null;
       }
       case 'skill_mark_shop_equip_tag': {
         const itemId = slot.id;

@@ -1,16 +1,18 @@
 // 规程·序列Ⅰ (act3autochess@V3_1) equipment: new and changed items.
-// Numbers come from the loaded record. Battle uses content 'lite' (generic skill, no bond modules)
-// plus the item installer. Prep uses the built-in registry only, so bond/garrison hooks stay quiet.
+// Numbers come from the loaded record. Most battle tests install items on 'lite' content. Rider tests
+// use the full operator and bond installers. Prep uses the built-in registry only.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { getVersionData, setData, resetData } from '../../server/data.js';
 import { setGameData, unitBonds } from '../../server/sim/content/support/index.js';
 import { createRegistry, resetDefaultRegistry } from '../../server/match/effectsMeta.js';
 import { makeBattle, chessRec, enemyRec } from '../helpers/battleHarness.js';
+import { DataSource } from '../../server/sim/simdata.js';
 import { makeMatch, give, giveItem } from '../match/harness.js';
-import { install as installItems, installItem } from '../../server/sim/content/items/battle.js';
+import { install as installItems, installItem, lendItemEffects } from '../../server/sim/content/items/battle.js';
 import { createBotPrepSteps } from '../../server/match/bot.js';
 import { beginCommandPrep } from '../../server/match/bandCommands.js';
+import { install as installCoreBonds } from '../../server/sim/content/bonds/core.js';
 import { KITTED_CHARS } from '../../server/sim/content/kits/index.js';
 
 const QUIET = { warn() {}, error() {}, info() {} };
@@ -52,7 +54,7 @@ function fight(opts = {}) {
   const chess = opts.ops || { t_op: op('t_op', opts.op || {}) };
   const foes = opts.foes === undefined ? [[10, 6]] : opts.foes;
   return makeBattle({
-    content: 'lite', extraContent: [installItems],
+    content: 'lite', extraContent: [installItems, ...(opts.extraContent || [])],
     defs: {
       chess,
       enemies: { e_d: enemyRec({ key: 'e_d', hp: opts.ehp ?? 1e7, def: opts.edef ?? 0, res: opts.eres ?? 0, speed: 0 }) },
@@ -193,6 +195,38 @@ test('灵巧涡轮手套: ASPD per second, damage clears the stacks and they bui
   }
 });
 
+test('灵巧涡轮手套: a fully shielded hit keeps the stacks; a lent copy does not tick', () => {
+  const id = A('2_10');
+  const p = bb(id, 'act3autochess_equip_acarm132_global_buff');
+  const h = fight({ items: [id], foes: [] });
+  h.step(1);
+  const u = unit(h);
+  h.run(1.05);
+  assert.equal(u.s.aspd, 100 + p.attack_speed);
+  h.b.addBuff(u, { key: 'test:shield', shieldHits: 1 });
+  h.b.dealDamage(u, u, { amount: 50, type: 'true' });
+  assert.equal(u.hp, u.s.maxHp, 'shield absorbed the hit');
+  assert.equal(u.s.aspd, 100 + p.attack_speed, 'no real HP loss, stacks stay');
+  h.b.dealDamage(u, u, { amount: 50, type: 'true' });
+  assert.equal(u.s.aspd, 100, 'HP loss clears the stacks');
+
+  const h2 = fight({
+    ops: { source: op('source'), receiver: op('receiver') },
+    units: [
+      { chessId: 'source', row: 10, col: 4, items: [id] },
+      { chessId: 'receiver', row: 10, col: 5 },
+    ],
+    foes: [],
+  });
+  h2.step(1);
+  const source = h2.unit('source');
+  const receiver = h2.unit('receiver');
+  assert.equal(lendItemEffects(h2.b, source, receiver, { duration: 5 }), 1);
+  h2.run(1.05);
+  assert.equal(receiver.s.aspd, 100, 'lent glove does not gain ASPD');
+  assert.equal(source.s.aspd, 100 + p.attack_speed, 'the owner still ticks');
+});
+
 test('乌萨斯呼吸器: the deployment in progress is layer 1', () => {
   const p = bb(A('3_12'), 'act3autochess_equip_acarm138_global_buff');
   const h = fight({ items: [A('3_12')], foes: [] });
@@ -202,22 +236,51 @@ test('乌萨斯呼吸器: the deployment in progress is layer 1', () => {
   close(s.atk, 500 * (1 + p.atk_cell), 'atk');
 });
 
-test('多功能补剂: a hit adds layers to the carrier\'s active bond, capped', () => {
-  const p = bb(A('3_13'), 'act3autochess_equip_acarm131_global_buff');
+test('乌萨斯呼吸器: a lent copy is one cell and a later deploy does not stack it', () => {
+  const id = A('3_12');
+  const p = bb(id, 'act3autochess_equip_acarm138_global_buff');
+  assert.ok(p.layer_max > 1, 'the record can stack, so a deploy listener would be visible');
   const h = fight({
-    items: [A('3_13')], foes: [[10, 9]],
-    op: { bonds: ['yanShip'] },
-    bondState: { yanShip: { count: 1, active: true, tier: 1, layers: 0 } },
+    ops: { source: op('source'), receiver: op('receiver') },
+    units: [
+      { chessId: 'source', row: 10, col: 4, items: [id] },
+      { chessId: 'receiver', row: 10, col: 5 },
+    ],
+    foes: [],
   });
   h.step(1);
-  const u = unit(h);
-  const bond = h.b.getPlayer(u.ownerId).bonds.yanShip;
-  h.b.dealDamage(u, h.enemies()[0], { amount: 100, type: 'true' });
-  assert.equal(bond.layers, p.temp_stack_count_add);
-  bond.layers = p.temp_stack_count_max;
-  // the cap is tracked on the grant, not the live total we just wrote; one more hit still adds until the grant's own count hits the cap
-  h.b.dealDamage(u, h.enemies()[0], { amount: 100, type: 'true' });
-  assert.ok(bond.layers >= p.temp_stack_count_max);
+  const source = h.unit('source');
+  const receiver = h.unit('receiver');
+  const ownerBlock = source.s.blockCnt;
+  const ownerAtk = source.s.atk;
+  assert.equal(lendItemEffects(h.b, source, receiver, { duration: 5 }), 1);
+  assert.equal(receiver.s.blockCnt, 2 + p.block_cnt_cell, 'lent block is one cell');
+  close(receiver.s.atk, 500 * (1 + p.atk_cell), 'lent atk is one multiplier cell');
+  assert.equal(source.s.blockCnt, ownerBlock, 'lending does not change the owner layer');
+  close(source.s.atk, ownerAtk, 'owner atk');
+  receiver.deploySeq += 1;
+  h.b.emit('deploy', { unit: receiver });
+  assert.equal(receiver.s.blockCnt, 2 + p.block_cnt_cell, 'a later deploy does not add a lent layer');
+  close(receiver.s.atk, 500 * (1 + p.atk_cell), 'lent atk stays one cell');
+  assert.equal(source.s.blockCnt, ownerBlock, 'the owner layer is still untouched');
+});
+
+test('多功能补剂: shared temporary layers, per-carrier cap and no permanent-layer mutation', () => {
+  for (const id of quals(A('3_13'))) {
+    const p = bb(id, 'act3autochess_equip_acarm131_global_buff');
+    const h = fight({ items: [id], foes: [[10, 9]], op: { bonds: ['yanShip'] },
+      bondState: { yanShip: { count: 3, active: true, tier: 1, layers: 999 } } });
+    h.step(1);
+    const u = unit(h), target = h.enemies()[0];
+    const before = h.b.tempLayers(u.ownerId, 'yanShip');
+    for (let i = 0; i < 40; i++) h.b.dealDamage(u, target, { amount: 1, type: 'true' });
+    assert.equal(h.b.tempLayers(u.ownerId, 'yanShip'), p.temp_stack_count_max);
+    assert.equal(h.b.getPlayer(u.ownerId).bonds.yanShip.layers, 999);
+    assert.equal(h.b.effectiveBondLayers(u.ownerId, 'yanShip'), 999 + p.temp_stack_count_max);
+    assert.equal(h.b.result().perPlayer[u.ownerId].tempLayerGains.yanShip, p.temp_stack_count_max);
+    assert.equal(h.b.result().perPlayer[u.ownerId].layerGains.yanShip, undefined);
+    assert.ok(h.b.tempLayers(u.ownerId, 'yanShip') >= before);
+  }
 });
 
 test('伊比利亚骨刺刀: extra arts on a hit, same seed twice', () => {
@@ -419,6 +482,115 @@ test('天马之枪 is only the ATK bonus; 天马之耀 adds true damage and rege
   h3.b.dealDamage(u3, e3, { amount: 1000, type: 'true' });
   close(hp3 - e3.hp, 1000 + u3.s.atk * glory.atk_scale, 'glory extra');
 });
+
+// 天马之耀 + 奥术 (DESIGN §37.423): 奥术's rider appends an ADDITION arts hit to each non-ADDITION hit of a member, and
+// 天马之耀 appended a true hit to each non-item hit — so on an 奥术 carrier each one triggered the other until the hook guard
+// cut the chain (第三期下半 golden roster-022: 484 hookDepth errors). As 天马之枪 (eff_acarm117), the extra hit is ADDITION
+// and an ADDITION hit does not trigger it.
+test('天马之耀 does not proc on an ADDITION hit and its own hit is ADDITION: a rider of the same rule ends the chain', () => {
+  const glory = bb(A('6_12'), 'act3autochess_equip_acarm156_global_buff');
+  const h = fight({ items: [A('6_12')], ehp: 1e7 });
+  h.step(1);
+  const u = unit(h);
+  const e = h.enemies()[0];
+  const seen = [];
+  h.b.on('damaged', (c) => {
+    if (c.source !== u && c.dmg?.credit !== u) return;
+    seen.push(`${c.dmg?.attackType || 'PLAIN'}:${(c.dmg?.tags || []).join('+') || '-'}`);
+    // an 奥术-like rider: one ADDITION arts hit for every non-ADDITION hit of the carrier
+    if (c.source === u && c.dmg?.attackType !== 'ADDITION') {
+      h.b.dealDamage({ source: u, target: c.target, amount: 10, type: 'arts', attackType: 'ADDITION', tags: ['addition', 'bond:arcane'] });
+    }
+  });
+  const hp = e.hp;
+  h.b.dealDamage(u, e, { amount: 1000, type: 'true' });
+  assert.deepEqual(seen.sort(), ['ADDITION:addition+bond:arcane', 'ADDITION:item+item:pegasus', 'NORMAL:-'].sort(),
+    'the base hit, one rider hit and one 天马之耀 hit — neither extra hit triggers the other');
+  close(hp - e.hp, 1000 + 10 + u.s.atk * glory.atk_scale, 'base + rider + one extra true hit');
+  assert.equal(h.b.errorCount ?? (h.b.errors || []).length, 0, 'no hook-depth errors');
+});
+
+// The enemy is one tile from the carrier and from the ally 遥 heals (§37.427).
+function riderBattle(carrier, { allies = [], bonds = {} } = {}) {
+  const h = makeBattle({
+    content: 'full', data: new DataSource({ ...V3, enemies: { dummy: enemyRec({ key: 'dummy', hp: 1e7, speed: 0 }) } }),
+    units: [{ uid: 1, row: 10, col: 4, ...carrier }, ...allies], bonds,
+    enemies: [{ key: 'dummy', pos: [10, 5] }], hooks: ['damaged'], captureNoisy: true,
+  });
+  h.step(1);
+  return h;
+}
+
+const kazimierzSix = { kazimierzShip: { count: 6, active: true, tier: 2, layers: 10 } };
+
+test('伊比利亚骨刺刀 allows a 卡西米尔 rider on its own arts hit', () => {
+  // chess_char_6_05_a is 耀骑士临光 on this version. Her deploy burst is before the slice.
+  const h = riderBattle({ chessId: 'chess_char_6_05_a', items: [A('3_14')] }, { bonds: kazimierzSix });
+  const start = h.hooksOf('damaged').length;
+  h.b.dealDamage({ source: h.unit(1), target: h.enemies()[0], amount: 500, type: 'phys' });
+  const hits = h.hooksOf('damaged').slice(start);
+  const knife = hits.filter((c) => c.dmg.tags.includes('item:bone'));
+  assert.equal(hits.filter((c) => c.dmg.tags.includes('bond:kazimierz')).length, 2, 'one for the base hit and one for the knife');
+  assert.equal(knife.length, 1);
+  assert.equal(knife[0].dmg.attackType, 'NORMAL');
+  assert.equal(hits.length, 4);
+  assert.deepEqual(h.b.errors, []);
+});
+
+test('伊比利亚骨刺刀 triggers one 予愿安洁莉娜 T1 addition from the knife hit', () => {
+  const h = riderBattle({ diy: { slot: 6, charId: 'char_1015_aglna2', skillIndex: 2 }, items: [A('3_14')] });
+  const source = h.unit(1), target = h.enemies()[0];
+  assert.equal(source.defId, 'chess_char_6_diy1_a');
+  assert.equal(source.skill.id, 'skchr_aglna2_3');
+  const start = h.hooksOf('damaged').length;
+  // The knife follows a DoT tick. T1 skips the tick, so its only eligible hit is the knife.
+  h.b.dealDamage({ source, target, amount: 500, type: 'arts', attackType: 'BUFF', tags: ['dot'] });
+  const hits = h.hooksOf('damaged').slice(start);
+  const talent = hits.filter((c) => c.dmg.tags.includes('aglna2:extra'));
+  const knife = hits.filter((c) => c.dmg.tags.includes('item:bone'));
+  assert.deepEqual({ talent: talent.length, knife: knife.length, hits: hits.length, errors: h.b.errors.map((e) => e.label) },
+    { talent: 1, knife: 1, hits: 3, errors: [] });
+  assert.equal(talent[0].dmg.attackType, 'ADDITION');
+  assert.equal(knife[0].dmg.attackType, 'NORMAL');
+
+  const beforeAddition = h.hooksOf('damaged').length;
+  h.b.dealDamage({ source, target, amount: 100, type: 'arts', attackType: 'ADDITION' });
+  assert.equal(h.hooksOf('damaged').length - beforeAddition, 1, 'neither T1 nor the knife follows an incoming addition');
+
+  const beforeNormal = h.hooksOf('damaged').length;
+  h.b.dealDamage({ source, target, amount: 500, type: 'phys' });
+  const normalHits = h.hooksOf('damaged').slice(beforeNormal);
+  assert.equal(normalHits.filter((c) => c.dmg.tags.includes('aglna2:extra')).length, 2, 'T1 follows the base hit and the knife once each');
+  assert.equal(normalHits.filter((c) => c.dmg.tags.includes('item:bone')).length, 1);
+  assert.equal(normalHits.length, 4, 'base, knife and two T1 additions');
+  assert.equal(h.b.errorCount, 0);
+  assert.deepEqual(h.b.errors, []);
+});
+
+for (const item of [A('4_14'), A('6_10')]) {
+  test(`${V3.items[item].name} lifesteal heals 遥 without repeating her S2 splash`, () => {
+    // 遥 is not a 自选 pick. chess_char_6_11_a with skillIndex 1 is skchr_haruka_2.
+    const h = riderBattle({ chessId: 'chess_char_6_11_a', skillIndex: 1, items: [item] },
+      { allies: [{ uid: 2, chessId: 'chess_char_1_02_a', row: 9, col: 5 }] });
+    const u = h.unit(1), ally = h.unit(2);
+    assert.equal(u.skill.id, 'skchr_haruka_2');
+    u.hp = u.s.maxHp / 2;
+    ally.hp = ally.s.maxHp / 2;
+    u.skill.gainSp(999);
+    assert.ok(h.runUntil(() => u.skill.active, 4), 'S2 activates');
+    const splashes = () => h.hooksOf('damaged').filter((c) => c.source === u && c.dmg.tags.includes('haruka:s2')).length;
+    const start = splashes(), hp = u.hp;
+    h.b.heal(u, ally, 400);
+    assert.deepEqual({ splashes: splashes() - start, errors: h.b.errors.map((e) => e.label) }, { splashes: 1, errors: [] });
+    assert.ok(u.hp > hp, 'the splash heals the carrier through lifesteal');
+
+    const beforeSelf = splashes();
+    h.b.heal(u, u, 200, { self: true });
+    assert.equal(splashes() - beforeSelf, 1, 'a non-lifesteal self-heal still splashes');
+    assert.equal(h.b.errorCount, 0);
+    assert.deepEqual(h.b.errors, []);
+  });
+}
 
 test('防暴装备 spreads control while the skill is on; 卫护系统 attracts on skill start', () => {
   const riot = bb(A('6_05'), 'act3autochess_equip_acarm145_ability');
@@ -886,6 +1058,33 @@ test('prep: passbook, dice, documents, dolls, letter, identity, pager, beacon, m
       assert.equal(ps.shop.slots.filter((s) => s && s.kind === 'chess').length, 3 - n);
     });
   }
+  for (const id of quals(A('2_02'))) {
+    withPrep(33, ({ m, ps, equip }) => {
+      const dry = XING;
+      ps.shop.slots = [slot('chess', dry)];
+      m.pool.take(m.gd.baseIdOf(dry), m.pool.left(m.gd.baseIdOf(dry)));
+      const t = give(m, ps, XIA, 'hand');
+      const before = chessHeld(ps).length;
+      assert.deepEqual(equip(giveItem(m, ps, id), t), OK);
+      assert.equal(chessHeld(ps).length, before, 'nothing is granted from an empty pool');
+      assert.equal(ps.shop.slots[0] && ps.shop.slots[0].id, dry, 'the shop chess stays when it cannot be granted');
+    });
+    withPrep(34, ({ m, ps, equip }) => {
+      const dry = XING;
+      const other = [...m.pool.entries.keys()].find((cid) => cid !== m.gd.baseIdOf(dry) && m.pool.left(cid) > 0);
+      assert.ok(other, 'a second shop chess still has a pool copy');
+      ps.shop.slots = [slot('chess', dry), slot('chess', other)];
+      m.pool.take(m.gd.baseIdOf(dry), m.pool.left(m.gd.baseIdOf(dry)));
+      const t = give(m, ps, XIA, 'hand');
+      const before = new Set(chessHeld(ps).map((p) => p.uid));
+      assert.deepEqual(equip(giveItem(m, ps, id), t), OK);
+      const gained = chessHeld(ps).filter((p) => !before.has(p.uid));
+      assert.equal(gained.length, 1);
+      assert.equal(gained[0].id, other);
+      assert.equal(ps.shop.slots[0] && ps.shop.slots[0].id, dry);
+      assert.equal(ps.shop.slots[1], null);
+    });
+  }
   withPrep(19, ({ m, ps, equip }) => {
     const t = give(m, ps, XIA, 'board', [10, 5]);
     assert.deepEqual(equip(giveItem(m, ps, A('5_02')), t), OK);
@@ -980,4 +1179,69 @@ test('bot takes both picks of a golden 促销券', () => {
     const items = held(ps).filter((x) => x.kind === 'item');
     assert.equal(items.length, p.select_count);
   });
+});
+
+test('multiple equipment sources combine with other temporary gains; disposing effects retains all earned layers', () => {
+  const h = fight({ foes: [[10, 9]], op: { bonds: ['yanShip', 'swiftShip'] },
+    bondState: { yanShip: { count: 3, active: true, tier: 1, layers: 7 }, swiftShip: { count: 1, active: false, tier: 0, layers: 4 } } });
+  h.step();
+  const u = unit(h), b = h.b;
+  const normal = installItem(b, u, A('3_13'));
+  const elite = installItem(b, u, A('3_13').replace('_a', '_b'));
+  b.addTempLayers(u.ownerId, 'yanShip', 5);
+  b.dealDamage(u, h.enemies()[0], { amount: 1, type: 'true' });
+  assert.equal(b.tempLayers(u.ownerId, 'yanShip'), 8);
+  assert.equal(b.tempLayers(u.ownerId, 'swiftShip'), 0, 'inactive bonds gain nothing from the equipment');
+  normal.dispose();
+  assert.equal(b.tempLayers(u.ownerId, 'yanShip'), 8);
+  normal.dispose();
+  assert.equal(b.tempLayers(u.ownerId, 'yanShip'), 8, 'disposal is idempotent');
+  elite.dispose();
+  assert.equal(b.tempLayers(u.ownerId, 'yanShip'), 8);
+  b.dealDamage(u, h.enemies()[0], { amount: 1, type: 'true' });
+  assert.equal(b.tempLayers(u.ownerId, 'yanShip'), 8, 'expired effects no longer grant layers');
+  assert.equal(b.getPlayer(u.ownerId).bonds.yanShip.layers, 7);
+  assert.equal(b.result().perPlayer[u.ownerId].tempLayerGains.yanShip, 8);
+});
+
+test('equipment temporary gains refresh core standing buffs and retain them after expiry', () => {
+  for (const gainsEnabled of [true, false]) {
+    const h = fight({ foes: [[10, 9]], op: { bonds: ['yanShip'] }, extraContent: [installCoreBonds],
+      bondState: { yanShip: { count: 3, active: true, tier: 1, layers: 10 } } });
+    h.b.flags.layerGainsEnabled = gainsEnabled;
+    h.step();
+    const b = h.b, u = unit(h), before = u.s.atk;
+    const grant = installItem(b, u, A('3_13'));
+    b.dealDamage(u, h.enemies()[0], { amount: 1, type: 'true' });
+    h.step();
+    close(u.s.atk, before + u.base.atk * V3.bonds.yanShip.bb.atk_per_stack, 'core ATK refreshed by temporary gain');
+    assert.equal(b.getPlayer(u.ownerId).bonds.yanShip.layers, 10);
+    assert.ok(b.result().perPlayer[u.ownerId].tempLayerGains.yanShip > 0);
+    grant.dispose();
+    h.step();
+    close(u.s.atk, before + u.base.atk * V3.bonds.yanShip.bb.atk_per_stack, 'earned temporary buff survives equipment expiry');
+    assert.equal(b.errorCount, 0);
+  }
+});
+
+test('borrowed supplement expiry preserves layers and borrowing again retains the per-battle cap', () => {
+  const h = fight({ ops: { source: op('source'), receiver: op('receiver', { bonds: ['yanShip'] }) },
+    units: [{ chessId: 'source', row: 10, col: 4, items: [A('3_13')] }, { chessId: 'receiver', row: 10, col: 5 }],
+    foes: [[10, 9]], bondState: { yanShip: { count: 3, active: true, tier: 1, layers: 10 } } });
+  h.step();
+  const b = h.b, receiver = h.unit('receiver'), source = h.unit('source'), foe = h.enemies()[0];
+  assert.equal(lendItemEffects(b, source, receiver, { duration: .1 }), 1);
+  for (let i = 0; i < 3; i++) b.dealDamage(receiver, foe, { amount: 1, type: 'true' });
+  h.run(.2);
+  const afterExpiry = b.tempLayers(receiver.ownerId, 'yanShip');
+  assert.ok(afterExpiry >= 3, 'grants persist after the loan timer expires');
+  b.dealDamage(receiver, foe, { amount: 1, type: 'true' });
+  assert.equal(b.tempLayers(receiver.ownerId, 'yanShip'), afterExpiry, 'expired loan cannot grant more');
+  lendItemEffects(b, source, receiver, { duration: 1 });
+  for (let i = 0; i < 30; i++) b.dealDamage(receiver, foe, { amount: 1, type: 'true' });
+  assert.equal(b.tempLayers(receiver.ownerId, 'yanShip'), 12, 'repeated borrowing shares the 12-layer battle cap');
+  h.run(1.1);
+  assert.equal(b.tempLayers(receiver.ownerId, 'yanShip'), 12);
+  assert.equal(b.getPlayer(receiver.ownerId).bonds.yanShip.layers, 10);
+  assert.equal(b.result().perPlayer[receiver.ownerId].tempLayerGains.yanShip, 12);
 });
