@@ -29,6 +29,19 @@
     linear-gradient(180deg, #0f1312, #090b0a);
 }
 .st-top, .st-note, .st-body { position: relative; }
+.st-top__right[hidden] { display: none; }
+.st-body[data-tab="archive"] > .archive { max-width: 100%; font-size: calc(.16rem * var(--t, 1)); }
+.archive-bar { display: flex; flex-wrap: wrap; gap: .12rem; align-items: center; padding: .1rem 0; border-bottom: 1px solid var(--line); }
+.archive-bar button, .archive-bar input { color: var(--text-hi); background: var(--bg-0); border: 1px solid var(--line); padding: .08rem .12rem; font: inherit; }
+.archive-bar button, .archive-events summary { cursor: pointer; }
+.archive-bar button:hover, .archive-bar .selected { color: var(--mint-500); border-color: currentColor; }
+.archive-bar button:disabled { opacity: .45; cursor: default; }
+.archive-split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: .16rem; margin-top: .14rem; }
+.archive-stage { position: relative; width: 100%; aspect-ratio: 16/9; overflow: hidden; background: #101815; }
+.archive-events { max-height: 54vh; overflow-y: auto; }
+.archive-events details { border-bottom: 1px solid var(--line); padding: .08rem 0; overflow-wrap: anywhere; }
+.archive-events pre { white-space: pre-wrap; }
+@media (max-width: 680px) { .archive-split { grid-template-columns: 1fr; } }
 /* what the overlay covers is not drawn: it registers as a full-screen cover (ui/cover.js, §37.413) */
 /* a stored match re-viewed as its settlement (the result screen fills the overlay) */
 .st--replay { background: var(--bg-0); }

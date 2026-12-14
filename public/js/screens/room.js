@@ -815,7 +815,7 @@ export function RoomScreen() {
       <div class="rs-top__right">
         <${LoadoutButton} from="room" size="md" class="hub-plate hub-plate--loadout rs-loadout room-loadout" label=${officialProto ? t('物资调配处') : t('干员调配')} />
         ${coop ? html`<div class="rs-key">
-          <span class="rs-key__k">${t('同盟密钥')}</span>
+          <span class="rs-key__k">${room.recoveryRound ? t('续玩 R{n}', { n: room.recoveryRound }) : t('同盟密钥')}</span>
           <b class="rs-key__code num selectable" aria-label=${t('同盟密钥 {code}', { code: room.code })}>${room.code}</b>
           <button type="button" class="rs-key__copy" onClick=${() => copy('code')} title=${t('复制密钥')}>${t('复制')}</button>
           <button type="button" class="rs-key__link" onClick=${() => copy('link')} title=${t('复制链接')} aria-label=${t('复制链接')}><${Icon} name="link" /></button>

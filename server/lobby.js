@@ -243,6 +243,8 @@
 
 import { aiTakeover, resetAiTakeover, reconcileAiTakeover, afterReconcile } from './aiTakeover.js';
 import { randomBytes, randomInt } from 'node:crypto';
+import { mergeArchive } from '../shared/archive.js';
+import { recoveryWriter, readRecovery } from './recovery.js';
 import { createJournalSink } from './journalSink.js';
 import { newRoomAiConfig, roomAiView, roomAiRequest, matchAiOptions } from './roomAi.js';
 import { DIFFICULTIES, ERR, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, acceptedSpectatorSeats, modeIdFor } from '../shared/constants.js';
@@ -517,6 +519,7 @@ export class Room {
       difficulty: this.difficulty,
       aiPicksLast: this.aiPicksLast,
       inMatch: !!this.match,
+      ...(this.recovery && { recoveryRound: this.recovery.round }),
       ...(this.mode === 'coop' && { ai: roomAiView(this) }),
       seats: this.seats.map((s) => (s
         ? { seat: s.seat, playerId: s.playerId, name: s.name, isBot: s.isBot, ready: s.ready, connected: s.connected && !s.left,
@@ -855,7 +858,11 @@ export class Lobby {
    * @param {{ from?: { seat: Seat, gen: number } | null } | null} [ctx]
    */
   handleMessage(session, msg, ctx = null) {
+    const pending = this.roomOf(session)?.recovery;
+    if (pending && msg.t === 'room.aiAssign' && !pending.seats.find(s => s.seat === msg.seat)?.isBot) return fail(ERR.BAD_TARGET);
+    if (pending && /^room\.(setDifficulty|setPlugins|proposeVersion|addBot|removeBot|setMode|setVersion)/.test(msg.t)) return fail(ERR.BAD_TARGET);
     switch (msg.t) {
+      case 'room.resume': return this.resume(session, msg);
       case 'room.create': return this.create(session, msg);
       case 'room.join': return this.join(session, msg);
       case 'room.leave': return this.leave(session);
@@ -987,7 +994,50 @@ export class Lobby {
   // room.* handlers
   // ---------------------------------------------------------------------------------------------------
 
-  create(session, { mode, difficulty: asked, test, version: askedVersion, soloUnlimited, modeId: askedMode, plugins } = {}) {
+  recoveryBot(seat) {
+    return { seat, playerId: 'ai_' + randomBytes(8).toString('hex'), name: 'AI · P' + (seat + 1),
+      isBot: true, ready: true, connected: true, left: false };
+  }
+
+  async resume(session, { ticket, code }) {
+    let opened;
+    try { opened = await readRecovery(ticket); } catch { return fail(ERR.BAD_TARGET, 'save unavailable'); }
+    if (!session.connected || this.registry.byId(session.playerId) !== session) return fail(ERR.BAD_TARGET);
+    const { save, seat } = opened;
+    const cur = this.roomOf(session);
+    if (cur?.match) return fail(ERR.ROOM_STARTED);
+    if (code) {
+      const room = this.rooms.get(code);
+      if (seat < 0 || !room?.recovery || room.recovery.group !== save.group || room.match
+        || !room.seats[seat]?.isBot || room.seatOf(session.playerId)) return fail(ERR.BAD_TARGET);
+      if (cur === room) room.spectators = room.spectators.filter(s => s.playerId !== session.playerId);
+      else if (cur) this.removeMember(cur, session.playerId);
+      room.seats[seat] = this.humanSeat(seat, session, room);
+      room.botConfig.assignments.delete(seat);
+      session.roomCode = code;
+      session.notice = session.pendingResult = null;
+      this.broadcastState(room);
+      return OK;
+    }
+    if ((this.baseContent(save.version)?.cs ?? null) !== save.cs) return fail(ERR.VERSION_UNKNOWN);
+    const result = this.create(session, { ...save, plugins: [] }, false);
+    if (result.error) return result;
+    const room = this.roomOf(session);
+    room.recovery = save;
+    room.seats.fill(null);
+    for (const s of save.seats) {
+      room.seats[s.seat] = s.seat === seat ? this.humanSeat(seat, session, room)
+        : s.isBot ? { ...s, ready: true, connected: true, left: false } : this.recoveryBot(s.seat);
+    }
+    if (seat === -1) {
+      room.observerHosted = true;
+      room.spectators.push({ playerId: session.playerId, name: session.name, connected: true });
+    }
+    this.broadcastState(room);
+    return OK;
+  }
+
+  create(session, { mode, difficulty: asked, test, version: askedVersion, soloUnlimited, modeId: askedMode, plugins } = {}, announce = true) {
     // A test room exists only when the process switch allowed it. The check runs before the room is built.
     if (test === true && this.testEnabled !== true) return fail(ERR.TEST_DISABLED);
     // the official version (header "Official versions"): left out, the server's default
@@ -1059,7 +1109,7 @@ export class Lobby {
     if (plugins !== undefined && initial?.plugins?.length) {
       this.log.info(`[lobby] ${code} plugins: ${initial.plugins.map((p) => `${p.id}@${p.version}`).join(', ')}${room.modded ? ` (content ${initial.cs.slice(0, 8)})` : ''}`);
     }
-    this.broadcastState(room);
+    if (announce) this.broadcastState(room);
     return OK;
   }
 
@@ -1071,6 +1121,7 @@ export class Lobby {
     const cur = this.roomOf(session);
     // idempotent for members; a spectator of this room goes on below: it may take a free player seat (header)
     if (cur === room && !room.spectatorOf(session.playerId)) { this.sendState(room, session); return OK; }
+    if (room.recovery) return this.spectate(session, { code: norm, testAck });
     if (cur !== room && room.fourBots()) return this.spectate(session, { code: norm, testAck });
     if (cur && cur.match) return fail(ERR.ROOM_STARTED, 'leave your running match first');
     if (room.match) return fail(ERR.ROOM_STARTED);
@@ -1135,6 +1186,7 @@ export class Lobby {
 
   /** Change roles before a match without leaving the room or discarding the session's loadout. */
   becomeSpectator(room, session) {
+    if (room.recovery) return fail(ERR.BAD_TARGET);
     if (room.match) return fail(ERR.ROOM_STARTED);
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
     const seat = room.seatOf(session.playerId);
@@ -1829,6 +1881,14 @@ export class Lobby {
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (room.match) return fail(ERR.ROOM_STARTED);
     if (room.versionVote) return fail(ERR.VERSION_VOTE);
+    if (room.recovery) {
+      const save = room.recovery;
+      if (room.modded || room.version !== save.version || room.difficulty !== save.difficulty
+        || room.modeId !== save.modeId || (room.content?.cs ?? null) !== save.cs
+        || room.seats.filter(Boolean).length !== save.seats.length
+        || save.seats.some(s => !room.seats[s.seat] || (s.isBot && !room.seats[s.seat].isBot)
+          || (!s.isBot && room.botConfig.assignments.has(s.seat)))) return fail(ERR.BAD_TARGET);
+    }
     const humans = room.activeHumans();
     if (room.content?.trusted && humans.some(s => s.consentCs !== room.content.cs)) return fail(ERR.PLUGIN_CONSENT);
     for (const s of humans) {
@@ -2217,7 +2277,15 @@ export class Lobby {
     try { seed = this.seedFn() >>> 0; } catch { seed = randomInt(2 ** 32); }
     const modded = room.modded;
     try {
+      if (!modded && !room.test && !room.content?.plugins?.length && this.MatchClass === DefaultMatch) {
+        if (versioned && this.journalSink) ctx.archive = [];
+        ctx.recovery = recoveryWriter(room, seats, (id, msg) => {
+          if (ctx.live && room.matchCtx === ctx) this.sendToPlayer(room, id, { ...msg, code: room.code, matchNo: room.matchCount });
+        }, this.log);
+      }
       const opts = {
+        ...(ctx.recovery && { saveRound: ctx.recovery.save }),
+        ...(room.recovery && { resumeBytes: room.recovery.bytes, resumeBoundary: room.recovery.boundary }),
         roomCode: room.code,
         mode: room.mode,
         difficulty: room.difficulty,
@@ -2276,6 +2344,7 @@ export class Lobby {
       this.log.info(`[lobby] ${room.code} match #${room.matchCount} starting (${room.mode}/${room.difficulty}, ${seats.length} seats, seed ${seed}${room.test ? ', test' : ''}${modded ? `, content ${room.content.cs.slice(0, 8)}${match.hosted ? ' in its match host' : ''}` : ''}${versioned ? `, version ${room.version}${match.hosted ? ' in its match host' : ''}` : ''})`);
       this.broadcastState(room);
       match.start();
+      room.recovery = null;
     } catch (e) {
       this.log.error(`[lobby] ${room.code} match failed to start`, e);
       if (room.matchCtx === ctx) {
@@ -2294,6 +2363,14 @@ export class Lobby {
   onMatchEnd(room, ctx, summary) {
     if (ctx.ended || !ctx.live || room.matchCtx !== ctx || room.disposed) return;
     ctx.ended = true;
+    ctx.recovery?.close();
+    if (ctx.recovery && /^version-/.test(summary?.reason)) {
+      this.broadcastRoom(room, { t: 'm.archive', reason: summary.reason });
+      if (ctx.archive?.length) {
+        const { log } = mergeArchive([...ctx.archive, { reason: summary.reason }]);
+        if (log) this.journalSink?.({ ...log, roomCode: room.code });
+      }
+    }
     room.lastSummary = summary ?? null;
     resetAiTakeover(room);
     room.match = null;
@@ -2329,11 +2406,17 @@ export class Lobby {
       const data = encoded ?? encode(msg);
       if (data != null) ctx.results.set(playerId, data);
     }
-    return this.sendToPlayer(room, playerId, msg, encoded);
+    const sent = this.sendToPlayer(room, playerId, msg, encoded);
+    if (msg.t === 'm.archive') ctx.recovery?.resend(playerId);
+    return sent;
   }
 
   /** Match broadcast; the latest m.public and a broadcast m.result are also kept for the replay. */
   matchBroadcast(room, ctx, msg, encoded = null) {
+    if (ctx.archive && msg.t === 'm.archive' && msg.log?.schema === 'stronghold-match-operations-v2') {
+      ctx.archive.push({ log: msg.log });
+      if (ctx.archive.length >= 64) ctx.archive = [{ log: mergeArchive(ctx.archive).log }];
+    }
     if (msg.t === 'm.public') afterReconcile(this, room, reconcileAiTakeover(this, room));
     const data = this.broadcastRoom(room, msg, encoded);
     if (data == null) return;
@@ -2514,6 +2597,7 @@ export class Lobby {
   disposeMatchCtx(ctx) {
     if (ctx.disposed) return;
     ctx.disposed = true;
+    ctx.recovery?.close();
     ctx.live = false;
     try { ctx.match?.dispose?.(); } catch (e) { this.log.error('[lobby] match.dispose threw', e); }
   }
@@ -2599,7 +2683,7 @@ export class Lobby {
       seat.ready = false;
       this.callMatch(room, 'onLeave', playerId);
     } else {
-      room.seats[seat.seat] = null;
+      room.seats[seat.seat] = room.recovery && room.mode === 'coop' ? this.recoveryBot(seat.seat) : null;
       // a player seat freed: the version vote is void (header "Official versions")
       if (room.versionVote) this.voidVersionVote(room, 'members');
     }

@@ -79,6 +79,7 @@ export class MatchViews {
   publicView() {
     const v = {
       t: 'm.public',
+      ...(this.opts.resumeBytes && { restored: true }),
       botOps: this.journal.snapshot(true),
       ...(this.roundConfirmations && { roundReady: { round: this.round, controllers: [...this.roundControllers], ready: [...this.roundConfirmations] } }),
       phase: this.phase,

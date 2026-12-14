@@ -88,7 +88,7 @@ export class MatchJournal {
   }
 
   effect(ps, details, fallbackActor = null) {
-    if (!ps.isBot) {
+    if (!ps.isBot || ps.privateSeat) {
       const { slots, ...allowed } = details;
       void slots;
       details = allowed;
@@ -106,7 +106,7 @@ export class MatchJournal {
     const events = this.rounds.get(round) ?? [];
     const event = { n: ++this.seq, seat: ps.seat ?? null, playerId: ps.playerId,
       phase: at.phase, round: at.round, at: new Date(at.time ?? this.match.sched.now()).toISOString(), ...details };
-    if (!ps.isBot) humanSeatEvents.add(event);
+    if (!ps.isBot || ps.privateSeat) humanSeatEvents.add(event);
     events.push(event);
     this.rounds.set(round, events);
     if (events.length > maxEvents) { events.shift(); this.dropped += 1; }
@@ -176,7 +176,28 @@ export class MatchJournal {
       damage: own.damageDealt ?? 0, healing: own.healingDone ?? 0, kills: own.killed ?? 0, units });
   }
 
-  snapshot(live = false) {
+  archive(to = null) {
+    const m = this.match;
+    if (!m.opts.saveRound || m.ended) return;
+    const seq = to ? 0 : this.sentSeq ?? 0;
+    const fields = to ? 0 : this.sentFields ?? 0;
+    const samples = to ? 0 : this.sentSamples ?? 0;
+    if (!to && this.sentSeq === this.seq && fields === this.replayFields.size
+      && samples === this.replayBossPool.length && this.sentRound === m.round) return;
+    const log = this.snapshot(false, seq);
+    if (seq) log.rounds = log.rounds.filter(r => r.events.length || r.round === Math.max(m.round, 1));
+    // Only the viewer projection of fields already started. Never include a master seed or private view.
+    log.replay = { schema: 1, battles: [...this.replayFields.values()].slice(fields), bossPool: this.replayBossPool.slice(samples) };
+    const msg = { t: 'm.archive', log };
+    if (to) { m.sendTo(to, msg); return; }
+    this.sentSeq = this.seq;
+    this.sentFields = this.replayFields.size;
+    this.sentSamples = this.replayBossPool.length;
+    this.sentRound = m.round;
+    m.broadcast(msg);
+  }
+
+  snapshot(live = false, since = 0) {
     const m = this.match;
     const round = Math.max(1, m.round);
     const rounds = Array.from(this.rounds, ([r, events]) => ({ round: r, events })).sort((a, b) => a.round - b.round);
@@ -191,6 +212,7 @@ export class MatchJournal {
     }
     const snapshotAt = new Date(m.sched.now()).toISOString();
     return { schema: 'stronghold-match-operations-v2', roomCode: m.roomCode, matchNo: m.opts.matchNo ?? 1,
+      ...(m.opts.resumeBytes && { restored: true }),
       modeId: m.modeId, difficulty: m.difficulty, version: m.gd.config.version?.id ?? DEFAULT_VERSION,
       serverVersion: APP_VERSION, ...(m.opts.cs && { contentId: m.opts.cs }),
       playerDecisionTimeScale: m.playerDecisionTimeScale,
@@ -202,7 +224,7 @@ export class MatchJournal {
         ...(this.droppedPoolSamples && { droppedPoolSamples: this.droppedPoolSamples }) } }),
       seats: m.order.map(ps => ({ seat: ps.seat, name: ps.name, playerId: ps.playerId, isBot: ps.isBot,
         strategy: m.botFor(ps).id, ...(m.browserBots?.bySeat.has(ps.seat) && { clientStrategy: m.browserBots.bySeat.get(ps.seat).bundle }) })),
-      rounds: [...rounds.map(row => ({ round: row.round, events: row.events.map(exportEvent) })),
+      rounds: [...rounds.map(row => ({ round: row.round, events: row.events.filter(e => e.n > since).map(exportEvent) })),
         ...(this.rounds.has(round) ? [] : [{ round, events: [] }])],
     };
   }

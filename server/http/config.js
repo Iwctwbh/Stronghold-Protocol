@@ -137,6 +137,17 @@ export function parseRoomCode(v) {
   return code;
 }
 
+const DEFAULT_DECISION_SCALE = 1000;
+
+export function playerDecisionScaleFrom(opts, log = null) {
+  const raw = opts.playerDecisionTimeScale ?? process.env.SP_PLAYER_DECISION_TIME_SCALE?.trim();
+  if (raw == null || raw === '') return DEFAULT_DECISION_SCALE;
+  const scale = Number(raw);
+  if (scale > 0 && scale <= 1000) return scale;
+  log?.warn?.(`[config] invalid SP_PLAYER_DECISION_TIME_SCALE; using ${DEFAULT_DECISION_SCALE}`);
+  return DEFAULT_DECISION_SCALE;
+}
+
 /**
  * lobby.js Lobby options out of the startServer() options.
  * @param {Record<string, any>} opts @param {{ warn?: (m: string) => void } | null} [log] the server logger, for a junk SP_MAX_*
@@ -147,10 +158,7 @@ export function lobbyOptionsFrom(opts, log = null) {
     if (opts[k] != null) lobbyOptions[k] = opts[k];
   }
   applyEnvLimits(lobbyOptions, LOBBY_LIMIT_ENV, log);
-  const scale = opts.playerDecisionTimeScale ?? process.env.SP_PLAYER_DECISION_TIME_SCALE?.trim();
-  const multiplier = scale == null || scale === '' ? 100 : Number(scale);
-  lobbyOptions.playerDecisionTimeScale = multiplier > 0 && multiplier <= 1000 ? multiplier : 100;
-  if (multiplier !== lobbyOptions.playerDecisionTimeScale) log?.warn?.('[config] invalid SP_PLAYER_DECISION_TIME_SCALE; using 100');
+  lobbyOptions.playerDecisionTimeScale = playerDecisionScaleFrom(opts, log);
   // parseEnvLimit accepts any non-negative integer up to 1_000_000, including 0. Spectator seats are 1–8, and 0 must
   // not turn spectating off, so an out-of-range value warns once more and is dropped (the lobby then keeps 2).
   clampMaxSpectators(lobbyOptions, log);

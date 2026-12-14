@@ -556,6 +556,7 @@ export const C2S = {
   // the host removes another human before the match (server/lobby.js kick; community report #17); playerId = the one the
   // host confirmed — a seat that changed hands meanwhile is refused
   'room.kick': { seat: (v) => isInt(v, 0, MAX_SEATS - 1), playerId: isId },
+  'room.resume': { ticket: v => typeof v === 'string' && /^[a-f0-9]{96}$/.test(v), code: v => typeof v === 'string' && /^[A-Z0-9]{4}$/.test(v), $optional: ['code'] },
   'room.start': {},
   'room.rerollSetup': { setupRevision: (v) => isInt(v, 0, 2 ** 31) },
   'room.cancelReroll': { voteId: (v) => isInt(v, 1, 2 ** 31) },
@@ -719,7 +720,7 @@ export const S2C = [
   // m.layer { playerId, bondId, add } — own live prep layer gain; ephemeral, never replayed on resync.
   'm.layer',
   // m.unitStats { seq, round, units: [unitStatsEntry] } — the answer to g.unitStats (the requester only)
-  'm.unitStats', 'm.aiDecision', 'm.aiDecisionEnd', 'm.botOpsExport',
+  'm.unitStats', 'm.aiDecision', 'm.aiDecisionEnd', 'm.botOpsExport', 'm.archive', 'm.receipt',
   // m.peek { seq, ops: { [playerId]: [{ id, golden?, eq? }] } } —— g.peek 的应答（只发给请求者）：除自己外所有座位的
   // 干员名单，形状同 m.private boardOps（eq：身上装备按顺序的种类标记，0 普通 / 1 二合一进阶，不含装备 id）。
   // m.peek { seq, seat, ops } 替换单个座位。

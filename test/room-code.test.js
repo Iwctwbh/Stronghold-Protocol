@@ -30,7 +30,7 @@ test('roomCodeFromArgv: the argument belongs to this process; absent = random', 
 });
 
 test('lobbyOptionsFrom: roomCode is the only source; absent or null means random', () => {
-  const scale = { playerDecisionTimeScale: 100 };
+  const scale = { playerDecisionTimeScale: 1000 };
   assert.deepEqual(lobbyOptionsFrom({ roomCode: 'zz99' }), { roomCode: 'ZZ99', ...scale });
   assert.deepEqual(lobbyOptionsFrom({ roomCode: undefined }), scale);
   assert.deepEqual(lobbyOptionsFrom({ roomCode: null }), scale);

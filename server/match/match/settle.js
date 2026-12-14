@@ -160,6 +160,7 @@ export class MatchSettle {
       result.testActions = this.testActions;
       if (this.testReplayable === false) result.testReplayable = false;
     }
+    if (this.opts.resumeBytes) result.restored = true;
     result.botOpsExport = this.journal.snapshot();
     try { this.opts.publishJournal?.(result.botOpsExport); } catch (e) { this.reportError('archive journal', e); }
     this.lastResultMsg = result;

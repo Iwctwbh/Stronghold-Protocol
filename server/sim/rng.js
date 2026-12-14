@@ -8,7 +8,7 @@ export function createRng(seed = 1) {
   return rngFromState((Number(seed) >>> 0) || 0x9e3779b9);
 }
 
-function rngFromState(s) {
+export function rngFromState(s) {
   const next = () => {
     s = (s + 0x6d2b79f5) >>> 0;
     let t = s;

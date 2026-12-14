@@ -1542,3 +1542,7 @@ Highest-layer selection considers stacking bonds only. See [official recordings]
 
 Covenant versions retain hidden permanent and temporary balances, highest-layer targeting, totals and helper
 ranking as recorded by PRTS. The existing covenant 余 strategy still skips `noStack` targets.
+
+### Restoring preparation
+
+[Browser recovery](CLIENT-AI-HANDOFF.md#浏览器存档与续玩) restores the player records, shared stocks, wave plans, pairings, setup state, random streams and private battle key into a fresh scheduler. Open snapshots follow prep-start grants. Ready snapshots precede temp cleanup and prep-end grants. Neither path rerolls the shop. A new match identity isolates timers, controller votes, client strategies and results. Restore tests are in test/recovery.test.js and test/match/version-host.test.js.

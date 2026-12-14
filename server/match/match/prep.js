@@ -26,7 +26,24 @@ export const BOT_PREP_RESERVE_MS = Object.freeze({
   choice: 1000,
 });
 
+import { checkpoint } from '../checkpoint.js';
+
 export class MatchPrep {
+  resumeReady() {
+    this.phase = PHASE.PREP;
+    checkpoint(this, this.opts.resumeBoundary);
+    for (const ps of this.alivePlayers()) {
+      this.journal.preview(ps);
+      if (ps.botControlled && this.opts.resumeBoundary === 'open') {
+        ps.ready = false;
+        this.scheduleBotPrep(ps, ps.seat);
+      }
+    }
+    for (const v of this._viewers()) this._followScout(v);
+    this.markPublic();
+    this.maybeEndPrep();
+  }
+
   enterPrep() {
     this.phase = PHASE.PREP;
     this.sp = null;
@@ -49,6 +66,7 @@ export class MatchPrep {
     }
     // solo / single-human matches: untimed (soloUntimed); co-op: the round's prepTime
     for (const ps of alive) this.journal.preview(ps);
+    checkpoint(this, 'open');
     const secs = this.soloUntimed ? null : this.gd.prepTime(this.round);
     this.setDecisionDeadline(secs, () => this.prepDeadline());
     let i = 0;
@@ -223,6 +241,7 @@ export class MatchPrep {
 
   endPrep() {
     if (this.phase !== PHASE.PREP) return;
+    checkpoint(this, 'ready');
     this.roundConfirmations = null;
     // rehearsals still waiting for a host's answer die with the prep: their bots place the default layout, a late answer
     // is ignored (Match._takeOverRehearsal / MatchRehearsal) and nothing of them runs after the phase ended

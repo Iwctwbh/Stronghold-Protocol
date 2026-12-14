@@ -45,6 +45,33 @@ after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const frames = () => { const out = { sent: [], broadcast: [], ended: [] }; out.end = new Promise((r) => { out.resolveEnd = r; }); return out; };
 const bots = (n) => Array.from({ length: n }, (_, i) => ({ seat: i, playerId: `ai_${i}`, name: `AI ${i}`, isBot: true, connected: true }));
+
+test('regulation host restores a ready checkpoint and repeats the original combat', { timeout: 120000 }, async () => {
+  const version = VERSIONS.find(v => v.dir.endsWith('v3_1_1/')).id;
+  const cs = versions.csOf(version);
+  const hosts = createMatchHosts({ contents: versions, log: quiet, options: { kind: 'version', virtualTime: true,
+    matchOptions: { botRehearsal: 0, clientCombat: false } } });
+  try {
+    const saves = [];
+    const run = async resume => {
+      const out = frames();
+      const m = hosts.create(cs, matchOpts(cs, version, bots(2), out, {
+        liveRoom: true, saveRound: s => saves.push(s), ...resume,
+      }));
+      m.start();
+      const summary = await Promise.race([out.end, giveUp(55000)]);
+      assert.equal(summary?.errors, 0, JSON.stringify(summary).slice(0, 180));
+      m.dispose();
+      return out.broadcast.filter(f => f.t === 'm.archive').flatMap(f => f.log.replay.battles);
+    };
+    const original = await run({});
+    const last = saves.filter(s => s.boundary === 'ready').at(-1);
+    assert.ok(last?.round >= 2);
+    const restored = await run({ resumeBytes: last.bytes, resumeBoundary: 'ready' });
+    assert.ok(restored.length > 0);
+    assert.deepEqual(restored, original.filter(b => b.round === last.round));
+  } finally { hosts.close(); }
+});
 function matchOpts(cs, version, seats, out, extra = {}) {
   return {
     roomCode: 'VERS', mode: 'coop', difficulty: 'HARD', modeId: 'mode_multi_hard', seats, spectators: [], seed: 11, matchNo: 1, cs, requireCs: true, version,

@@ -11,6 +11,18 @@ import { parseEnvLimit, netOptionsFrom, lobbyOptionsFrom } from '../server/http/
 import { createSessionStack } from '../server/http/websocket.js';
 import { NET_DEFAULTS } from '../server/net.js';
 import { LOBBY_DEFAULTS } from '../server/lobby.js';
+import { hostWatchdogMs } from '../server/match/host/index.js';
+
+test('official version watchdog follows player decision time and respects explicit host limits', () => {
+  const defaults = lobbyOptionsFrom({ playerDecisionTimeScale: '' });
+  const version = { kind: 'version', ...defaults };
+  assert.equal(hostWatchdogMs(version), 10_000_000);
+  assert.equal(hostWatchdogMs({ ...version, watchdogMs: 1500 }), 1500);
+  assert.equal(hostWatchdogMs({ ...version, kind: 'plugins' }), 10_000);
+  assert.equal(hostWatchdogMs({ ...version, playerDecisionTimeScale: 2 }), 20_000);
+  assert.equal(hostWatchdogMs({ ...version, playerDecisionTimeScale: 0.5 }), 10_000);
+  assert.equal(lobbyOptionsFrom({ playerDecisionTimeScale: 1001 }).playerDecisionTimeScale, 1000);
+});
 
 test('parseEnvLimit: a value from the environment wins, 0 is kept as a real value, junk keeps the default', () => {
   assert.equal(parseEnvLimit(undefined, 16, 'X'), 16);
@@ -34,13 +46,13 @@ test('the SP_MAX_* variables reach the lobby and net options, and an explicit op
     process.env.SP_MAX_CONNECTIONS = '500';
     process.env.SP_MAX_CONNECTIONS_PER_ADDR = '7';
 
-    assert.deepEqual(lobbyOptionsFrom({}), { maxRooms: 12, maxRoomsPerAddr: 0, playerDecisionTimeScale: 100 });
+    assert.deepEqual(lobbyOptionsFrom({}), { maxRooms: 12, maxRoomsPerAddr: 0, playerDecisionTimeScale: 1000 });
     assert.equal(netOptionsFrom({}).maxConnections, 500);
     assert.equal(netOptionsFrom({}).maxConnectionsPerAddr, 7);
     // a junk value is ignored: the option keeps whatever default net.js / lobby.js has
     assert.equal('maxMatchesPerAddr' in lobbyOptionsFrom({}), false);
     // an explicit startServer() option still wins over the environment
-    assert.deepEqual(lobbyOptionsFrom({ maxRooms: 3 }), { maxRooms: 3, maxRoomsPerAddr: 0, playerDecisionTimeScale: 100 });
+    assert.deepEqual(lobbyOptionsFrom({ maxRooms: 3 }), { maxRooms: 3, maxRoomsPerAddr: 0, playerDecisionTimeScale: 1000 });
     assert.equal(netOptionsFrom({ maxConnections: 9 }).maxConnections, 9);
   } finally {
     for (const k of names) {

@@ -63,6 +63,12 @@ export const HOST_DEFAULTS = Object.freeze({
   resourceLimits: Object.freeze({ maxOldGenerationSizeMb: 768, maxYoungGenerationSizeMb: 64, stackSizeMb: 4 }),
 });
 
+// Accelerated player timers must still allow the host to send its normal heartbeat.
+export function hostWatchdogMs(options) {
+  const scale = options.kind === 'version' ? Math.max(1, options.playerDecisionTimeScale ?? 1) : 1;
+  return options.watchdogMs ?? HOST_DEFAULTS.watchdogMs * scale;
+}
+
 /** An error the lobby turns into a refusal (start). */
 export class HostError extends Error {
   /** @param {string} code an ERR code @param {string} message */
@@ -73,11 +79,11 @@ export class HostError extends Error {
  * The match hosts of one server.
  * @param {{ contents: { get: (cs: string) => any, dataBytes: (cs: string) => Record<string, Buffer> | null },
  *   log?: object, options?: Partial<typeof HOST_DEFAULTS> & { matchOptions?: object, matchModule?: string, virtualTime?: boolean,
- *   kind?: 'plugins' | 'version' } }} deps
+ *   kind?: 'plugins' | 'version', playerDecisionTimeScale?: number } }} deps
  *   kind: 'plugins' (the content sets of gameplay plugins, the default) or 'version' (official versions — the header)
  */
 export function createMatchHosts({ contents, log = noopLog, options = {} }) {
-  const o = { ...HOST_DEFAULTS, ...options };
+  const o = { ...HOST_DEFAULTS, ...options, watchdogMs: hostWatchdogMs(options) };
   const versionKind = o.kind === 'version';
   /** the log prefix and the stop reasons of this pool's hosts (the header) */
   const P = versionKind ? '[versions]' : '[plugins]';

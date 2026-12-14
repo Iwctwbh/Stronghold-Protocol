@@ -21,12 +21,15 @@ export function journalDownload(log, now = new Date()) {
   return { filename, snapshot: { ...log, exportedAt } };
 }
 
-export function downloadJournal(log) {
+export function downloadJournal(log, receipts = null) {
   const { filename, snapshot } = journalDownload(log);
+  if (receipts) {
+    snapshot.privateRecovery = { server: location.origin, receipts };
+  }
   const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = filename;
+  link.download = receipts ? 'PRIVATE-' + filename : filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -77,7 +80,7 @@ function enemyGroups(enemies) {
   return [...groups.values()];
 }
 
-function eventLabel(event) {
+export function eventLabel(event) {
   if (event.kind === 'equip') return event.outcome === 'merged' ? t('合成道具') : event.outcome === 'consumed' ? t('使用道具') : t('装备道具');
   if (event.kind === 'reward') {
     if (event.enemyKey) return t('选择悬赏敌人');
@@ -85,7 +88,7 @@ function eventLabel(event) {
     if (event.source === 'draft' && event.cardKind === 'tactic') return t('选择机变战术');
     if (event.source === 'merge') return t('晋升奖励');
   }
-  return kinds[event.kind] ? t(kinds[event.kind]) : event.kind;
+  return Object.hasOwn(kinds, event.kind) ? t(kinds[event.kind]) : event.kind;
 }
 
 function entryName(entry) {

@@ -442,9 +442,9 @@ export class Match {
       : `${this.seed.toString(36)}${Number.isInteger(opts.matchNo) && opts.matchNo > 0 ? `-${opts.matchNo.toString(36)}` : ''}`;
     // Live replicas receive field seeds. Keep them independent of shop, wave and setup randomness.
     // Seeded offline matches and explicit test rooms retain their existing reproducibility.
-    const battleKey = opts.liveRoom ? randomBytes(32) : null;
-    this.battleSeed = salt => battleKey
-      ? createHmac('sha256', battleKey).update(salt).digest().readUInt32LE(0) || 1
+    this.battleKey = opts.liveRoom ? randomBytes(32) : null;
+    this.battleSeed = salt => this.battleKey
+      ? createHmac('sha256', this.battleKey).update(salt).digest().readUInt32LE(0) || 1
       : deriveSeed(this.seed, salt);
     this._progressTimer = null;
     this._bossClock = null;

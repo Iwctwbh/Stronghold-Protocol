@@ -49,6 +49,8 @@ export function validHostMessage(m) {
     case 'reply': return Number.isSafeInteger(m.id) && m.id > 0 && object(m.result)
       && (m.result.error === undefined || str(m.result.error, 80))
       && (m.result.ok === undefined || typeof m.result.ok === 'boolean') && boundedJson(m, HOST_IPC_LIMITS.reply);
+    case 'checkpoint': return object(m.value) && Number.isInteger(m.value.round) && m.value.round > 0
+      && ['open', 'ready'].includes(m.value.boundary) && str(m.value.bytes, 4 * 1024 * 1024);
     case 'journal': return object(m.log) && m.log.schema === 'stronghold-match-operations-v2' && boundedJson(m.log, HOST_IPC_LIMITS.message);
     case 'end': return (m.summary == null || object(m.summary)) && boundedJson(m, HOST_IPC_LIMITS.reply);
     case 'failed': return str(m.error, HOST_IPC_LIMITS.error) && boundedJson(m, HOST_IPC_LIMITS.error + 512);

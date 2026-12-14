@@ -13,6 +13,8 @@ import { ruleOption } from '../../../shared/plugins/rules.js';
 
 const GAME_TYPES = new Set(Object.keys(C2S).filter((t) => Object.hasOwn(C2S, t) && (t.startsWith('g.') || t.startsWith('b.'))));
 
+import { resumePrep } from '../checkpoint.js';
+
 export class MatchPlatform {
   start() {
     if (this.disposed || this.ended || this.phase !== PHASE.LOBBY) return;
@@ -25,7 +27,8 @@ export class MatchPlatform {
         this.finish({ victory: false, reason: 'error' });
         return;
       }
-      this.enterInfoCheck();
+      if (this.opts.resumeBytes) resumePrep(this, this.opts.resumeBytes);
+      else this.enterInfoCheck();
     });
   }
 
@@ -244,6 +247,7 @@ export class MatchPlatform {
    */
   _resync(ps) {
     const playerId = ps.playerId;
+    this.journal.archive(playerId);
     this.sendTo(playerId, this.publicView());
     if (!this.ended) {
       if (!ps.spectator) {

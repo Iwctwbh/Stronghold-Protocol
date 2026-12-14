@@ -22,7 +22,7 @@
 // the room's members are told (an m.toast, a message id) and onEnd({ reason, detail }) returns the room to its lobby
 // (`reason`: 'plugin-crash' | 'plugin-hang' | 'plugin-start'; a match of an official version's host — DESIGN §35.23 —
 // 'version-crash' | 'version-hang' | 'version-start', told with the version msgids). A request the worker leaves unanswered for
-// REQUEST_TIMEOUT_MS is answered INTERNAL too (a living worker never takes that long: the watchdog acts first).
+// REQUEST_TIMEOUT_MS is answered INTERNAL independently of the host heartbeat deadline.
 
 import { ERR } from '../../../shared/constants.js';
 import { msg, wireMessage } from '../../../shared/i18n.js';
@@ -59,6 +59,8 @@ export function wireOptions(opts) {
     out.test = true;
     if (typeof opts.hostId === 'string') out.hostId = opts.hostId;
   }
+  if (opts.saveRound) out.saveRound = true;
+  if (opts.resumeBytes) Object.assign(out, { resumeBytes: opts.resumeBytes, resumeBoundary: opts.resumeBoundary });
   if (typeof opts.publishJournal === 'function') out.publishJournal = true;
   // Rule switches ride with the content set. A room that declares none keeps today's worker payload.
   if (opts.rules && typeof opts.rules === 'object' && !Array.isArray(opts.rules)) out.rules = opts.rules;
@@ -193,6 +195,10 @@ export class MatchProxy {
       this.pending.delete(m.id);
       p.resolve(m.result ?? { ok: true });
       this._forgetIfDone();
+      return;
+    }
+    if (m.type === 'checkpoint') {
+      if (!this.disposed) this.opts.saveRound?.(m.value);
       return;
     }
     if (m.type === 'journal') {

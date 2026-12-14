@@ -573,7 +573,7 @@ export function observeMatch(live, state, now = Date.now()) {
     live.aliveRound = null;
     live.test = false;
   }
-  live.test ||= pub.test === true || state.room?.test === true;
+  live.test ||= pub.restored === true || pub.test === true || state.room?.test === true;
   const me = Array.isArray(pub.players) ? pub.players.find((p) => isObj(p) && p.playerId === state.me?.playerId) : null;
   if (me && me.alive !== false) live.aliveRound = Math.max(live.aliveRound ?? 0, round);
   return live;
