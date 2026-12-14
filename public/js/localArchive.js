@@ -1,6 +1,7 @@
 import { mergeArchive } from '../../shared/archive.js';
 export { mergeArchive };
-// Separate private receipts from shareable logs. Store incoming deltas rather than rewriting a multi-MB log per action.
+// Separate private receipts and their encrypted recovery backup from shareable logs. Store incoming deltas rather than
+// rewriting a multi-MB log per action; a receipt alone still creates a resumable local archive row.
 export const archiveKey = log => JSON.stringify([log.roomCode, log.matchNo, log.startedAt]);
 let db;
 function open() {
@@ -45,18 +46,29 @@ export function attachArchive(net, warn) {
       identity.set(part.log.roomCode + ':' + part.log.matchNo, id);
       if (identity.size > 10) identity.delete(identity.keys().next().value);
     }
-    const key = part.receipt?.code ? identity.get(part.receipt.code + ':' + part.receipt.matchNo) : id;
+    const receiptId = part.receipt?.code && Number.isSafeInteger(part.receipt.matchNo)
+      ? archiveKey({ roomCode: part.receipt.code, matchNo: part.receipt.matchNo,
+        startedAt: part.receipt.startedAt || new Date().toISOString() })
+      : null;
+    const key = part.receipt?.code
+      ? identity.get(part.receipt.code + ':' + part.receipt.matchNo) || receiptId
+      : id;
     if (!key) return;
     access((index, chunks) => {
       const req = index.get(key);
       req.onsuccess = () => {
         const prev = req.result;
         const log = part.log;
-        if (!prev && !log) return;
+        if (!prev && !log && !part.receipt) return;
         const row = log ? { id: key, time: Date.parse(log.startedAt), code: log.roomCode, version: log.version,
           partial: !!log.partial, round: log.rounds.at(-1)?.round, seats: log.seats, restored: log.restored } : prev;
-        if (part.reason && row.partial) row.reason = part.reason;
-        index.put(row);
+        if (part.receipt && (!row || row.recoveryOnly)) {
+          const receipt = part.receipt;
+          index.put({ ...row, id: key, time: Date.parse(receipt.startedAt) || row?.time || Date.now(), code: receipt.code,
+            version: receipt.version, partial: true, round: receipt.round, seats: [], recoveryOnly: true });
+        }
+        if (part.reason && row?.partial) row.reason = part.reason;
+        if (!part.receipt || log || (row && !row.recoveryOnly)) index.put(row);
         chunks.add({ id: key, ...part });
         if (prev) return;
         const all = index.getAll();

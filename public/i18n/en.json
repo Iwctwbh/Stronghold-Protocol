@@ -2947,6 +2947,7 @@
   "本地存档读取失败": "Could not read local save",
   "导入操作日志": "Import operation log",
   "本机保留最近 10 局。存档有效期 7 天，原局结束后可在原服务器续玩。导出的日志仅供回放。": "The last 10 matches are stored locally. Saves last 7 days. Resume on the original server after the match ends. Shared logs are for replay only.",
+  "仅有恢复包": "Recovery package only",
   "未结算": "Unfinished",
   "已结算": "Finished",
   "删除此存档？": "Delete this save?",

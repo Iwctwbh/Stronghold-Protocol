@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { stat, unlink } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/index.js';
 import { TestClient } from './helpers/wsClient.js';
 import { mergeArchive } from '../public/js/localArchive.js';
+import { resumeRoom } from '../public/js/recoveryBackup.js';
 import { LOBBY_DEFAULT_VERSION } from '../shared/versions.js';
 import { Match } from '../server/match/Match.js';
 import { VirtualScheduler } from '../server/match/scheduler.js';
@@ -132,11 +136,84 @@ test('private checkpoints survive room closure, reject tampering and restore bot
   assert.equal(next.journal.replayFields.size, m.journal.replayFields.size);
 });
 
+test('a server-sealed browser backup restores after the server save and process are gone', { timeout: 60000 }, async t => {
+  let app = await startServer({ port: 0, host: '127.0.0.1', quiet: true });
+  let closed = false;
+  t.after(async () => { if (!closed) await app.close(); });
+  const a = await TestClient.connect('ws://127.0.0.1:' + app.port + '/ws');
+  await a.hello('Backup');
+  const ok = async (c, type, extra = {}) => assert.equal((await c.request({ t: type, ...extra })).t, 'ok', type);
+  await ok(a, 'room.create', { mode: 'coop', difficulty: 'NORMAL' });
+  const { code } = await a.waitFor('room.state');
+  await ok(a, 'room.start');
+  const m = app.lobby.rooms.get(code).match;
+  m.guard(() => {
+    m.enterBandDraft();
+    m.finishBandDraft(true);
+    m.startRound(1);
+    m.enterPrep();
+    m.order[0].funds = 77;
+    m.endPrep();
+  });
+  assert.deepEqual(m.errors, []);
+  const receipt = await a.waitFor('m.receipt', r => r.boundary === 'ready');
+  assert.equal(receipt.code, code);
+  assert.ok(receipt.matchNo > 0);
+  assert.ok(Number.isFinite(Date.parse(receipt.startedAt)));
+  assert.equal(receipt.backup?.format, 'sp-recovery-backup/2');
+  assert.equal(receipt.backup.size, Buffer.from(receipt.backup.body, 'base64').length);
+  if (!process.env.SP_RECOVERY_SECRET) {
+    assert.equal((await stat(fileURLToPath(new URL('../logs/recovery/.recovery-auth.key', import.meta.url)))).size, 32);
+  }
+  m.finish({ victory: false, reason: 'test' });
+  await a.waitFor('m.result');
+  await a.close();
+  await app.close();
+  closed = true;
+  const secret = receipt.ticket.slice(0, 64);
+  const file = fileURLToPath(new URL('../logs/recovery/' + createHash('sha256').update(secret).digest('hex') + '.save', import.meta.url));
+  await unlink(file);
+
+  app = await startServer({ port: 0, host: '127.0.0.1', quiet: true });
+  closed = false;
+  const b = await TestClient.connect('ws://127.0.0.1:' + app.port + '/ws');
+  t.after(() => b.close());
+  await b.hello('BackupAgain');
+  const net = {
+    async request(t, fields) {
+      const reply = await b.request({ t, ...fields });
+      if (reply.t !== 'error') return reply;
+      throw Object.assign(Error(reply.code), { code: reply.code, detail: reply.detail });
+    },
+  };
+
+  const altered = { ...receipt.backup, body: receipt.backup.body.slice(0, -1) + (receipt.backup.body.endsWith('A') ? 'B' : 'A') };
+  await assert.rejects(resumeRoom(net, { ticket: receipt.ticket, backup: altered }), undefined,
+    'a changed sealed body cannot reuse its authentication tag');
+  await resumeRoom(net, { ticket: receipt.ticket, backup: receipt.backup });
+  const resumed = await b.waitFor('room.state', s => s.recoveryRound === 1);
+  await ok(b, 'room.start');
+  const restored = app.lobby.rooms.get(resumed.code).match;
+  assert.equal(restored.order[0].funds, 77);
+  assert.deepEqual(restored.errors, []);
+});
+
 test('reconnect batches deduplicate operations and keep private receipts out of downloads', () => {
   const log = { partial: true, rounds: [{ round: 1, events: [{ n: 1 }] }], replay: { battles: [{ round: 1, fieldId: 'a' }] } };
   const saved = mergeArchive([{ log }, { receipt: { round: 1, boundary: 'ready', ticket: 'private' } }, { log }]);
   assert.equal(saved.log.rounds[0].events.length, 1);
   assert.equal(saved.log.replay.battles.length, 1);
   assert.equal(saved.receipts['1ready'], 'private');
+  assert.ok(!JSON.stringify(saved.log).includes('private'));
+});
+
+test('archives retain a browser backup beside its private ticket', () => {
+  const backup = { format: 'sp-recovery-backup/2', id: 'a'.repeat(32), size: 28, body: 'AAAA' };
+  const saved = mergeArchive([{ receipt: { round: 2, boundary: 'open', ticket: 'private', backup,
+    code: 'ABCD', matchNo: 1, startedAt: '2026-12-14T00:00:00.000Z', version: LOBBY_DEFAULT_VERSION } }]);
+  assert.deepEqual(saved.receipts['2open'], { ticket: 'private', backup });
+  assert.equal(saved.log.recoveryOnly, true);
+  assert.equal(saved.log.roomCode, 'ABCD');
+  assert.equal(saved.log.rounds[0].round, 2);
   assert.ok(!JSON.stringify(saved.log).includes('private'));
 });

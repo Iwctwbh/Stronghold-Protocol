@@ -16,7 +16,6 @@
     "ai": {
       "strategies": {},
       "forecast": true,
-      "interval": 100,
       "assignments": {},
       "packages": []
     },

@@ -637,6 +637,8 @@ export class Lobby {
     this.graceTimers = new Map();
     /** @type {Map<string, NodeJS.Timeout>} deferred (coalesced) resyncs by playerId */
     this.resyncTimers = new Map();
+    /** In-flight browser checkpoint uploads; one bounded upload per player. */
+    this.recoveryUploads = new Map();
     /** per-network limit warnings: at most one log line per 10 s (the rest are counted) */
     this.limitLog = { at: -Infinity, suppressed: 0 };
     this.peerRelay = new PeerRelay({ now, log });
@@ -863,6 +865,7 @@ export class Lobby {
     if (pending && /^room\.(setDifficulty|setPlugins|proposeVersion|addBot|removeBot|setMode|setVersion)/.test(msg.t)) return fail(ERR.BAD_TARGET);
     switch (msg.t) {
       case 'room.resume': return this.resume(session, msg);
+      case 'room.resumeBackup': return this.resumeBackup(session, msg);
       case 'room.create': return this.create(session, msg);
       case 'room.join': return this.join(session, msg);
       case 'room.leave': return this.leave(session);
@@ -931,6 +934,7 @@ export class Lobby {
   /** The session's socket closed. @param {import('./net.js').Session} session */
   onDisconnect(session) {
     this.peerRelay.disconnect(session);
+    this.recoveryUploads.delete(session.playerId);
     this.clearResync(session.playerId); // the next resume resyncs immediately
     const room = this.roomOf(session);
     // a solo run may be resumed within singleReconnectTime (24 h); everything else keeps the registry's window
@@ -961,6 +965,7 @@ export class Lobby {
   onExpire(session) {
     session.notice = null;
     session.pendingResult = null;
+    this.recoveryUploads.delete(session.playerId);
     this.clearResync(session.playerId);
     const code = session.roomCode;
     const room = code ? this.rooms.get(code) : null;
@@ -987,6 +992,7 @@ export class Lobby {
     this.graceTimers.clear();
     for (const t of this.resyncTimers.values()) clearTimeout(t);
     this.resyncTimers.clear();
+    this.recoveryUploads.clear();
     this.peerRelay.dispose();
   }
 
@@ -999,9 +1005,9 @@ export class Lobby {
       isBot: true, ready: true, connected: true, left: false };
   }
 
-  async resume(session, { ticket, code }) {
+  async resume(session, { ticket, code, backup = null }) {
     let opened;
-    try { opened = await readRecovery(ticket); } catch { return fail(ERR.BAD_TARGET, 'save unavailable'); }
+    try { opened = await readRecovery(ticket, backup); } catch { return fail(ERR.BAD_TARGET, 'save unavailable'); }
     if (!session.connected || this.registry.byId(session.playerId) !== session) return fail(ERR.BAD_TARGET);
     const { save, seat } = opened;
     const cur = this.roomOf(session);
@@ -1035,6 +1041,47 @@ export class Lobby {
     }
     this.broadcastState(room);
     return OK;
+  }
+
+  /**
+   * Rebuild a missing server checkpoint from the encrypted copy archived by the browser. Chunks stay below the
+   * WebSocket frame limit; one bounded upload is held per player and expires after a minute or on disconnect.
+   */
+  async resumeBackup(session, msg) {
+    if (!session.connected || this.registry.byId(session.playerId) !== session) return fail(ERR.BAD_TARGET);
+    if (msg.index >= msg.count) return fail(ERR.BAD_MSG, 'bad backup chunk');
+    const now = this.now();
+    for (const [playerId, upload] of this.recoveryUploads) {
+      if (now - upload.started > 60_000) this.recoveryUploads.delete(playerId);
+    }
+    let upload = this.recoveryUploads.get(session.playerId);
+    if (upload && (upload.id !== msg.id || upload.ticket !== msg.ticket
+      || upload.count !== msg.count || upload.code !== (msg.code ?? null))) {
+      this.recoveryUploads.delete(session.playerId);
+      upload = null;
+    }
+    if (!upload) {
+      if (this.recoveryUploads.size >= 64) return fail(ERR.RATE, 'too many recovery uploads');
+      upload = { id: msg.id, ticket: msg.ticket, count: msg.count, code: msg.code ?? null,
+        started: now, chunks: new Array(msg.count), received: 0, characters: 0 };
+      this.recoveryUploads.set(session.playerId, upload);
+    }
+    if (upload.chunks[msg.index] != null) {
+      return upload.chunks[msg.index] === msg.data ? OK : fail(ERR.BAD_MSG, 'conflicting backup chunk');
+    }
+    upload.chunks[msg.index] = msg.data;
+    upload.received++;
+    upload.characters += msg.data.length;
+    if (upload.characters > 160 * 48 * 1024) {
+      this.recoveryUploads.delete(session.playerId);
+      return fail(ERR.BAD_MSG, 'backup too large');
+    }
+    if (upload.received !== upload.count) return OK;
+    this.recoveryUploads.delete(session.playerId);
+    const body = upload.chunks.join('');
+    const backup = { format: 'sp-recovery-backup/2', id: upload.id, body,
+      size: Buffer.from(body, 'base64').length };
+    return this.resume(session, { ticket: upload.ticket, code: upload.code ?? undefined, backup });
   }
 
   create(session, { mode, difficulty: asked, test, version: askedVersion, soloUnlimited, modeId: askedMode, plugins } = {}, announce = true) {
@@ -2280,7 +2327,10 @@ export class Lobby {
       if (!modded && !room.test && !room.content?.plugins?.length && this.MatchClass === DefaultMatch) {
         if (versioned && this.journalSink) ctx.archive = [];
         ctx.recovery = recoveryWriter(room, seats, (id, msg) => {
-          if (ctx.live && room.matchCtx === ctx) this.sendToPlayer(room, id, { ...msg, code: room.code, matchNo: room.matchCount });
+          if (ctx.live && room.matchCtx === ctx) this.sendToPlayer(room, id, {
+            ...msg, code: room.code, matchNo: room.matchCount, version: room.version,
+            ...(ctx.match?.journal?.startedAt && { startedAt: ctx.match.journal.startedAt }),
+          });
         }, this.log);
       }
       const opts = {

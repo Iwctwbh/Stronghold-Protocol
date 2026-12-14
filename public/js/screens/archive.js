@@ -4,12 +4,19 @@ import { DEFAULT_VERSION, versionById } from '../../../shared/versions.js';
 import { html } from '../ui/components.js';
 import { downloadJournal, eventLabel } from '../ui/operationJournal.js';
 import { listArchives, loadArchive, deleteArchive } from '../localArchive.js';
+import { recoveryReceipt, resumeRoom } from '../recoveryBackup.js';
 import { net } from '../net.js';
 import { store, useStore } from '../store.js';
 import { data, useData } from '../data.js';
 import { contentSet, simContent } from '../content.js';
 import { versionContentStatus, shownVersion, versionLabel } from '../versions.js';
 import { toast } from '../ui/toasts.js';
+
+function archiveStatus(row) {
+  if (row.reason) return row.reason;
+  if (row.recoveryOnly) return t('仅有恢复包');
+  return row.partial ? t('未结算') : t('已结算');
+}
 
 function BattleView({ spec, log, playing, speed, onEnd }) {
   const host = useRef(null);
@@ -110,10 +117,10 @@ function Reader({ entry, back, close }) {
   const open = receipts[row.round + 'open'], ready = receipts[row.round + 'ready'];
   const resetView = () => { play(false); end(false); restart(reset + 1); };
   const go = i => { at(i); choose(0); resetView(); };
-  async function resume(ticket, join) {
+  async function resume(receipt, join) {
     wait(true);
     try {
-      await net.request('room.resume', { ticket, ...(join && { code }) });
+      await resumeRoom(net, receipt, join ? code : null);
       close();
     } catch { toast(t('无法恢复，请检查原局是否已结束、存档是否有效及房间码'), 'error'); }
     finally { wait(false); }
@@ -175,8 +182,11 @@ export function Archives({ close }) {
         const { privateRecovery, ...log } = JSON.parse(await file.text());
         const receipts = {};
         if (privateRecovery?.server === location.origin) {
-          for (const [key, ticket] of Object.entries(privateRecovery.receipts || {})) {
-            if (/^\d{1,3}(open|ready)$/.test(key) && typeof ticket === 'string' && /^[a-f0-9]{96}$/.test(ticket)) receipts[key] = ticket;
+          for (const [key, receipt] of Object.entries(privateRecovery.receipts || {})) {
+            if (!/^\d{1,3}(open|ready)$/.test(key)) continue;
+            const parsed = recoveryReceipt(typeof receipt === 'string' && privateRecovery.backups?.[key]
+              ? { ticket: receipt, backup: privateRecovery.backups[key] } : receipt);
+            if (parsed) receipts[key] = parsed.backup ? parsed : parsed.ticket;
           }
         }
         return { log, receipts };
@@ -184,7 +194,7 @@ export function Archives({ close }) {
     }} /></label></div>
     <p>${t('本机保留最近 10 局。存档有效期 7 天，原局结束后可在原服务器续玩。导出的日志仅供回放。')}</p>
     ${rows.map(r => html`<div class="archive-bar"><strong>${r.code} · R${r.round}</strong> ${new Date(r.time).toLocaleString()} · ${versionLabel(r.version)}
-      ${r.reason || (r.partial ? t('未结算') : t('已结算'))} · ${r.seats.map(s => s.name).join(' / ')}
+      ${archiveStatus(r)} · ${r.seats.map(s => s.name).join(' / ')}
       <button onClick=${() => read(() => loadArchive(r.id))}>${t('查看')}</button>
       <button onClick=${async () => { if (globalThis.confirm(t('删除此存档？'))) { await deleteArchive(r.id); refresh(); } }}>${t('删除')}</button>
     </div>`)}

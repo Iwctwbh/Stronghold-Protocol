@@ -557,6 +557,17 @@ export const C2S = {
   // host confirmed — a seat that changed hands meanwhile is refused
   'room.kick': { seat: (v) => isInt(v, 0, MAX_SEATS - 1), playerId: isId },
   'room.resume': { ticket: v => typeof v === 'string' && /^[a-f0-9]{96}$/.test(v), code: v => typeof v === 'string' && /^[A-Z0-9]{4}$/.test(v), $optional: ['code'] },
+  // A browser-held encrypted checkpoint arrives in small frames. The server verifies the signature before decrypting.
+  'room.resumeBackup': {
+    ticket: v => typeof v === 'string' && /^[a-f0-9]{96}$/.test(v),
+    code: v => typeof v === 'string' && /^[A-Z0-9]{4}$/.test(v),
+    id: v => typeof v === 'string' && /^[a-f0-9]{32}$/.test(v),
+    count: v => isInt(v, 1, 160),
+    index: v => isInt(v, 0, 159),
+    data: v => typeof v === 'string' && v.length >= 1 && v.length <= 48 * 1024
+      && /^[A-Za-z0-9+/]+={0,2}$/.test(v),
+    $optional: ['code'],
+  },
   'room.start': {},
   'room.rerollSetup': { setupRevision: (v) => isInt(v, 0, 2 ** 31) },
   'room.cancelReroll': { voteId: (v) => isInt(v, 1, 2 ** 31) },
