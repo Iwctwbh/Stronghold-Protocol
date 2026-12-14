@@ -1,5 +1,5 @@
 // Resume with the private recovery receipt kept in the browser archive. The server-local save is tried first; when it
-// is gone, the server-sealed encrypted backup is uploaded in bounded frames and goes through the same validation.
+// is gone, the browser backup is uploaded in bounded frames and goes through the same validation.
 
 export const RECOVERY_BACKUP_CHUNK = 48 * 1024;
 
@@ -10,7 +10,7 @@ export function recoveryReceipt(value) {
   const backup = value.backup;
   if (backup == null) return { ticket: value.ticket, backup: null };
   if (!backup || typeof backup !== 'object' || Array.isArray(backup)
-    || backup.format !== 'sp-recovery-backup/2'
+    || !['sp-recovery-backup/2', 'sp-recovery-backup/3'].includes(backup.format)
     || typeof backup.id !== 'string' || !/^[a-f0-9]{32}$/.test(backup.id)
     || !Number.isSafeInteger(backup.size) || backup.size < 28
     || typeof backup.body !== 'string' || !backup.body || backup.body.length > 160 * RECOVERY_BACKUP_CHUNK) return null;
@@ -42,8 +42,10 @@ export async function resumeRoom(net, receipt, code = null) {
   const chunks = recoveryBackupChunks(parsed.backup);
   let reply;
   for (let index = 0; index < chunks.length; index++) {
+    // Stay under the ordinary connection budget even on a loopback connection.
+    if (index) await new Promise(resolve => setTimeout(resolve, 35));
     reply = await net.request('room.resumeBackup', {
-      ...target, id: parsed.backup.id, count: chunks.length, index, data: chunks[index],
+      ...target, ...(parsed.backup.format === 'sp-recovery-backup/3' && { portable: true }), id: parsed.backup.id, count: chunks.length, index, data: chunks[index],
     });
   }
   return reply;

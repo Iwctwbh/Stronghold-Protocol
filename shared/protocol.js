@@ -559,6 +559,7 @@ export const C2S = {
   'room.resume': { ticket: v => typeof v === 'string' && /^[a-f0-9]{96}$/.test(v), code: v => typeof v === 'string' && /^[A-Z0-9]{4}$/.test(v), $optional: ['code'] },
   // A browser-held encrypted checkpoint arrives in small frames. The server verifies the signature before decrypting.
   'room.resumeBackup': {
+    portable: isBool,
     ticket: v => typeof v === 'string' && /^[a-f0-9]{96}$/.test(v),
     code: v => typeof v === 'string' && /^[A-Z0-9]{4}$/.test(v),
     id: v => typeof v === 'string' && /^[a-f0-9]{32}$/.test(v),
@@ -566,7 +567,7 @@ export const C2S = {
     index: v => isInt(v, 0, 159),
     data: v => typeof v === 'string' && v.length >= 1 && v.length <= 48 * 1024
       && /^[A-Za-z0-9+/]+={0,2}$/.test(v),
-    $optional: ['code'],
+    $optional: ['code', 'portable'],
   },
   'room.start': {},
   'room.rerollSetup': { setupRevision: (v) => isInt(v, 0, 2 ** 31) },

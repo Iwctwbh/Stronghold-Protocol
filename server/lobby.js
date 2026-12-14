@@ -1044,7 +1044,7 @@ export class Lobby {
   }
 
   /**
-   * Rebuild a missing server checkpoint from the encrypted copy archived by the browser. Chunks stay below the
+   * Rebuild a missing server checkpoint from the private copy archived by the browser. Chunks stay below the
    * WebSocket frame limit; one bounded upload is held per player and expires after a minute or on disconnect.
    */
   async resumeBackup(session, msg) {
@@ -1055,14 +1055,14 @@ export class Lobby {
       if (now - upload.started > 60_000) this.recoveryUploads.delete(playerId);
     }
     let upload = this.recoveryUploads.get(session.playerId);
-    if (upload && (upload.id !== msg.id || upload.ticket !== msg.ticket
+    if (upload && (upload.portable !== !!msg.portable || upload.id !== msg.id || upload.ticket !== msg.ticket
       || upload.count !== msg.count || upload.code !== (msg.code ?? null))) {
       this.recoveryUploads.delete(session.playerId);
       upload = null;
     }
     if (!upload) {
       if (this.recoveryUploads.size >= 64) return fail(ERR.RATE, 'too many recovery uploads');
-      upload = { id: msg.id, ticket: msg.ticket, count: msg.count, code: msg.code ?? null,
+      upload = { portable: !!msg.portable, id: msg.id, ticket: msg.ticket, count: msg.count, code: msg.code ?? null,
         started: now, chunks: new Array(msg.count), received: 0, characters: 0 };
       this.recoveryUploads.set(session.playerId, upload);
     }
@@ -1079,7 +1079,7 @@ export class Lobby {
     if (upload.received !== upload.count) return OK;
     this.recoveryUploads.delete(session.playerId);
     const body = upload.chunks.join('');
-    const backup = { format: 'sp-recovery-backup/2', id: upload.id, body,
+    const backup = { format: msg.portable ? 'sp-recovery-backup/3' : 'sp-recovery-backup/2', id: upload.id, body,
       size: Buffer.from(body, 'base64').length };
     return this.resume(session, { ticket: upload.ticket, code: upload.code ?? undefined, backup });
   }
@@ -1168,12 +1168,16 @@ export class Lobby {
     const cur = this.roomOf(session);
     // idempotent for members; a spectator of this room goes on below: it may take a free player seat (header)
     if (cur === room && !room.spectatorOf(session.playerId)) { this.sendState(room, session); return OK; }
-    if (room.recovery) return this.spectate(session, { code: norm, testAck });
+    // Internal recovery rooms allow a teammate with just the room code to replace a human placeholder.
+    const waiting = room.recovery?.portable && room.mode === 'coop'
+      ? room.recovery.seats.filter(s => !s.isBot && room.seats[s.seat]?.isBot) : [];
+    const returning = waiting.find(s => s.name === session.name) ?? waiting[0];
+    if (room.recovery && !returning) return this.spectate(session, { code: norm, testAck });
     if (cur !== room && room.fourBots()) return this.spectate(session, { code: norm, testAck });
     if (cur && cur.match) return fail(ERR.ROOM_STARTED, 'leave your running match first');
     if (room.match) return fail(ERR.ROOM_STARTED);
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
-    const idx = room.freeSeat();
+    const idx = returning?.seat ?? room.freeSeat();
     if (idx < 0) return fail(ERR.ROOM_FULL);
     // a human takes a player seat: the version vote is void (header "Official versions") — before the seat is taken, so
     // its toast reaches the members who saw the vote (a spectator sitting down too), never a joiner who did not

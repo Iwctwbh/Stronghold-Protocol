@@ -1,5 +1,6 @@
 // Only official matches, at a quiescent PREP boundary. Never deserialize client bytes.
-import { serialize, deserialize } from 'node:v8';
+import { packState, unpackState } from '../portableCheckpoint.js';
+import { deserialize } from 'node:v8';
 import { rngFromState } from '../sim/rng.js';
 import { DiyStock, diyGameData } from './player/diy.js';
 
@@ -18,7 +19,7 @@ export function checkpoint(m, boundary) {
       pool: m.pool.entries, banned: m.pool.banned, debt: m.itemPool.debt,
       seats: m.order.map(ps => Object.fromEntries(Object.entries(ps).filter(([k]) => !omit.has(k)))),
     };
-    m.opts.saveRound({ round: m.round, boundary, bytes: serialize(state).toString('base64') });
+    m.opts.saveRound({ round: m.round, boundary, startedAt: m.journal.startedAt, bytes: packState(state) });
   } catch (err) { m.log.warn?.('[checkpoint] ' + err.message); }
 }
 
@@ -43,10 +44,10 @@ function translate(value, ids, visited = new Set()) {
 }
 
 export function resumePrep(m, bytes) {
-  const state = deserialize(Buffer.from(bytes, 'base64'));
+  const state = bytes.startsWith('SP3:') ? unpackState(bytes) : deserialize(Buffer.from(bytes, 'base64'));
   const ids = new Map(m.order.map((ps, i) => [state.seats[i].playerId, ps.playerId]));
   translate(state, ids);
-  Object.assign(m, state.fields);
+  for (const k of keys) m[k] = state.fields[k];
   m.stage = m.gd.stage(m.stageId);
   m.battleKey = state.battleKey;
   streams.forEach((k, i) => { m[k] = rngFromState(state.streams[i]); });
@@ -56,7 +57,11 @@ export function resumePrep(m, bytes) {
   m.order.forEach((ps, i) => {
     const { playerId, name, isBot, connected } = ps;
     const absent = isBot && (!state.seats[i].isBot || !!state.seats[i].privateSeat);
-    Object.assign(ps, state.seats[i], { playerId, name, isBot, privateSeat: absent, connected, autoplay: false,
+    const row = state.seats[i];
+    for (const k of Object.keys(row)) {
+      if (omit.has(k) || typeof ps[k] === 'function') throw Error('invalid seat field');
+    }
+    Object.assign(ps, row, { playerId, name, isBot, privateSeat: absent, connected, autoplay: false,
       ready: isBot, left: state.seats[i].left });
     ps.diyStock = Object.assign(new DiyStock(), ps.diyStock);
     ps.gd = ps._diyRecords?.size ? diyGameData(m.gd, ps._diyRecords) : m.gd;

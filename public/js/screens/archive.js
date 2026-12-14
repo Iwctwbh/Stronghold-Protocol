@@ -131,7 +131,7 @@ function Reader({ entry, back, close }) {
       <button disabled=${index + 1 >= log.rounds.length} onClick=${() => go(index + 1)}>${t('下一回合')}</button>
       <button onClick=${() => downloadJournal(log)}>${t('导出操作日志')}</button>
       ${Object.keys(receipts).length ? html`<button onClick=${() => {
-        if (globalThis.confirm(t('包含个人席位凭证，请勿分享。继续导出？'))) downloadJournal(log, receipts);
+        if (globalThis.confirm(t('包含四席手牌、商店和随机状态，仅限可信成员使用。继续导出？'))) downloadJournal(log, receipts);
       }}>${t('导出私人存档')}</button>` : null}</div>
     ${open || ready ? html`<div class="archive-bar">
       <button disabled=${busy || !open} onClick=${() => resume(open, false)}>${t('从整备开始续玩')}</button>
@@ -178,21 +178,21 @@ export function Archives({ close }) {
       const file = e.target.files[0];
       e.target.value = '';
       if (file) read(async () => {
-        if (file.size > 16777216) throw Error('size');
+        if (file.size > 64 * 1024 * 1024) throw Error('size');
         const { privateRecovery, ...log } = JSON.parse(await file.text());
         const receipts = {};
-        if (privateRecovery?.server === location.origin) {
+        if (privateRecovery) {
           for (const [key, receipt] of Object.entries(privateRecovery.receipts || {})) {
             if (!/^\d{1,3}(open|ready)$/.test(key)) continue;
             const parsed = recoveryReceipt(typeof receipt === 'string' && privateRecovery.backups?.[key]
               ? { ticket: receipt, backup: privateRecovery.backups[key] } : receipt);
-            if (parsed) receipts[key] = parsed.backup ? parsed : parsed.ticket;
+            if (parsed && (privateRecovery.server === location.origin || parsed.backup?.format === 'sp-recovery-backup/3')) receipts[key] = parsed.backup ? parsed : parsed.ticket;
           }
         }
         return { log, receipts };
       });
     }} /></label></div>
-    <p>${t('本机保留最近 10 局。存档有效期 7 天，原局结束后可在原服务器续玩。导出的日志仅供回放。')}</p>
+    <p>${t('本机保留最近 10 局。新版私人存档可在同版本新服续玩，队友用房间码加入。操作日志仅供回放。')}</p>
     ${rows.map(r => html`<div class="archive-bar"><strong>${r.code} · R${r.round}</strong> ${new Date(r.time).toLocaleString()} · ${versionLabel(r.version)}
       ${archiveStatus(r)} · ${r.seats.map(s => s.name).join(' / ')}
       <button onClick=${() => read(() => loadArchive(r.id))}>${t('查看')}</button>

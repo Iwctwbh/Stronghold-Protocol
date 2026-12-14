@@ -1,6 +1,6 @@
 import { mergeArchive } from '../../shared/archive.js';
 export { mergeArchive };
-// Separate private receipts and their encrypted recovery backup from shareable logs. Store incoming deltas rather than
+// Separate private receipts and their whole-room backup from shareable logs. Store incoming deltas rather than
 // rewriting a multi-MB log per action; a receipt alone still creates a resumable local archive row.
 export const archiveKey = log => JSON.stringify([log.roomCode, log.matchNo, log.startedAt]);
 let db;
@@ -51,7 +51,7 @@ export function attachArchive(net, warn) {
         startedAt: part.receipt.startedAt || new Date().toISOString() })
       : null;
     const key = part.receipt?.code
-      ? identity.get(part.receipt.code + ':' + part.receipt.matchNo) || receiptId
+      ? part.receipt.startedAt ? receiptId : identity.get(part.receipt.code + ':' + part.receipt.matchNo) || receiptId
       : id;
     if (!key) return;
     access((index, chunks) => {

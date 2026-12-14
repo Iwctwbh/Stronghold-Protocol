@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { stat, unlink } from 'node:fs/promises';
+import { unlink } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { readRecovery } from '../server/recovery.js';
 import { startServer } from '../server/index.js';
 import { TestClient } from './helpers/wsClient.js';
 import { mergeArchive } from '../public/js/localArchive.js';
@@ -70,6 +71,7 @@ test('a version-hang returns the observer to lobby with a working private resume
   await socket.waitFor('m.archive', f => f.reason === 'version-hang');
   assert.equal(emergency[0]?.interrupted, 'version-hang');
   assert.ok(emergency[0].partial && !JSON.stringify(emergency[0]).includes(save.ticket));
+  assert.equal((await readRecovery(save.ticket, save.backup)).seat, -1);
   await send('room.resume', { ticket: save.ticket });
   const resumed = await socket.waitFor('room.state', s => s.recoveryRound === 1);
   assert.equal(resumed.spectators.length, 1);
@@ -136,15 +138,21 @@ test('private checkpoints survive room closure, reject tampering and restore bot
   assert.equal(next.journal.replayFields.size, m.journal.replayFields.size);
 });
 
-test('a server-sealed browser backup restores after the server save and process are gone', { timeout: 60000 }, async t => {
+test('a portable browser backup restores after the server save and process are gone', { timeout: 60000 }, async t => {
   let app = await startServer({ port: 0, host: '127.0.0.1', quiet: true });
   let closed = false;
   t.after(async () => { if (!closed) await app.close(); });
   const a = await TestClient.connect('ws://127.0.0.1:' + app.port + '/ws');
   await a.hello('Backup');
+  const peer = await TestClient.connect('ws://127.0.0.1:' + app.port + '/ws');
+  await peer.hello('Peer');
   const ok = async (c, type, extra = {}) => assert.equal((await c.request({ t: type, ...extra })).t, 'ok', type);
   await ok(a, 'room.create', { mode: 'coop', difficulty: 'NORMAL' });
   const { code } = await a.waitFor('room.state');
+  await ok(peer, 'room.join', { code });
+  await ok(a, 'room.addBot');
+  await ok(a, 'room.addBot');
+  await ok(peer, 'room.ready', { ready: true });
   await ok(a, 'room.start');
   const m = app.lobby.rooms.get(code).match;
   m.guard(() => {
@@ -153,26 +161,31 @@ test('a server-sealed browser backup restores after the server save and process 
     m.startRound(1);
     m.enterPrep();
     m.order[0].funds = 77;
+    m.order[1].funds = 81;
     m.endPrep();
   });
   assert.deepEqual(m.errors, []);
-  const receipt = await a.waitFor('m.receipt', r => r.boundary === 'ready');
+  const receipt = await peer.waitFor('m.receipt', r => r.boundary === 'ready');
+  const hostCopy = await a.waitFor('m.receipt', r => r.boundary === 'ready');
+  assert.deepEqual(receipt.backup, hostCopy.backup);
+  assert.notEqual(receipt.ticket, hostCopy.ticket);
   assert.equal(receipt.code, code);
   assert.ok(receipt.matchNo > 0);
   assert.ok(Number.isFinite(Date.parse(receipt.startedAt)));
-  assert.equal(receipt.backup?.format, 'sp-recovery-backup/2');
+  assert.equal(receipt.backup?.format, 'sp-recovery-backup/3');
   assert.equal(receipt.backup.size, Buffer.from(receipt.backup.body, 'base64').length);
-  if (!process.env.SP_RECOVERY_SECRET) {
-    assert.equal((await stat(fileURLToPath(new URL('../logs/recovery/.recovery-auth.key', import.meta.url)))).size, 32);
-  }
-  m.finish({ victory: false, reason: 'test' });
-  await a.waitFor('m.result');
+
+  // No result frame or final archive. Only the non-host's checkpoint survives.
+  await peer.close();
   await a.close();
   await app.close();
   closed = true;
   const secret = receipt.ticket.slice(0, 64);
   const file = fileURLToPath(new URL('../logs/recovery/' + createHash('sha256').update(secret).digest('hex') + '.save', import.meta.url));
+  await readRecovery(receipt.ticket);
   await unlink(file);
+  assert.equal((await readRecovery(receipt.ticket, receipt.backup)).seat, 1);
+  assert.equal((await readRecovery(hostCopy.ticket, hostCopy.backup)).seat, 0);
 
   app = await startServer({ port: 0, host: '127.0.0.1', quiet: true });
   closed = false;
@@ -189,12 +202,21 @@ test('a server-sealed browser backup restores after the server save and process 
 
   const altered = { ...receipt.backup, body: receipt.backup.body.slice(0, -1) + (receipt.backup.body.endsWith('A') ? 'B' : 'A') };
   await assert.rejects(resumeRoom(net, { ticket: receipt.ticket, backup: altered }), undefined,
-    'a changed sealed body cannot reuse its authentication tag');
+    'a corrupt portable backup must fail its checksum');
   await resumeRoom(net, { ticket: receipt.ticket, backup: receipt.backup });
   const resumed = await b.waitFor('room.state', s => s.recoveryRound === 1);
+  const other = await TestClient.connect('ws://127.0.0.1:' + app.port + '/ws');
+  t.after(() => other.close());
+  await other.hello('NewPeer');
+  await ok(other, 'room.join', { code: resumed.code });
+  await ok(other, 'room.ready', { ready: true });
   await ok(b, 'room.start');
   const restored = app.lobby.rooms.get(resumed.code).match;
+  assert.deepEqual(restored.order.slice(0, 2).map(p => p.name), ['NewPeer', 'BackupAgain']);
   assert.equal(restored.order[0].funds, 77);
+  assert.equal(restored.order[1].funds, 81);
+  assert.deepEqual(restored.order.map(p => p.isBot), [false, false, true, true]);
+  assert.equal(restored.battleSeed('n:1:0'), m.battleSeed('n:1:0'));
   assert.deepEqual(restored.errors, []);
 });
 
@@ -216,4 +238,12 @@ test('archives retain a browser backup beside its private ticket', () => {
   assert.equal(saved.log.roomCode, 'ABCD');
   assert.equal(saved.log.rounds[0].round, 2);
   assert.ok(!JSON.stringify(saved.log).includes('private'));
+});
+
+test('recovery-only rows allow navigation even when the journal never arrived', () => {
+  const saved = mergeArchive([2, 1, 2].map(round => ({ receipt: {
+    round, boundary: 'open', code: 'ABCD', matchNo: 1, ticket: 'private',
+  } })));
+  assert.deepEqual(saved.log.rounds.map(r => r.round), [1, 2]);
+  assert.equal(saved.log.recoveryOnly, true);
 });

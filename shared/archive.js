@@ -19,6 +19,9 @@ export function mergeArchive(parts) {
     for (const b of log.replay?.battles ?? []) battles.set(b.round + ':' + b.fieldId, b);
     for (const s of log.replay?.bossPool ?? []) samples.set(JSON.stringify(s), s);
   }
+  for (const { receipt } of parts) {
+    if (Number.isInteger(receipt?.round) && !rounds.has(receipt.round)) rounds.set(receipt.round, new Map());
+  }
   if (!log && Object.keys(receipts).length) {
     const boundaryRank = receipt => receipt.boundary === 'ready' ? 1 : 0;
     const latest = parts.map(part => part.receipt).filter(Boolean)
