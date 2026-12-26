@@ -181,6 +181,7 @@ describe('名片干员 seat cards (real server)', { skip: !ENABLED && 'set SP_E2
       assert.equal(await request(guest, 'room.join', { code }), 'ok');
       await guest.page.waitForSelector('.room-screen .seat.is-me');
       // an AI teammate added while the room is open flashes once on both screens (转场, ui/transitions.js useRise), alone
+      for (const c of [host, guest]) await c.page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
       const guestFlash = guest.page.waitForSelector('.seat.is-bot.is-flash', { timeout: 5000 }).then(() => null, (e) => e);
       await host.click('.seat--empty button', '添加 AI 队友');
       await host.page.waitForSelector('.seat.is-bot.is-flash', { timeout: 5000 });

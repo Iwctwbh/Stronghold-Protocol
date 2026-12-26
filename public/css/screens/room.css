@@ -453,7 +453,7 @@
   font-size: calc(.15 * var(--t));
   color: var(--text-lo);
 }
-.specbar__tools { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: .14rem; }
+.specbar__tools { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: .14rem; min-width: 0; }
 .specbar__tools > .btn, .rs-bot-import .btn { white-space: nowrap; }
 .specbar--compact { flex-wrap: nowrap; }
 .specbar--compact .specpill { flex: none; }
@@ -780,9 +780,8 @@
      「Standing by」 ran past the cards at 大 / 特大 on the 640 / 667 px phones). With nobody watching the bar gives the line
      back, and 转为观战 sits on one's own card instead (its corner, .rseat__spectate) — also while spectators fill the bar,
      so the bar wraps no second line for it. [ASSUMED] */
-  .specbar--empty, .specbar:not(.specbar--ai) [data-testid="room-spectate"] { display: none; }
+  .specbar--empty, .specbar [data-testid="room-spectate"] { display: none; }
   .rseat__spectate { display: inline-flex; }
-  .rs.rs--ai-spec .rseat__spectate { display: none; }
   .specbar--ai { padding-inline: 4px; }
   .specbar--ai .specbar__tools { gap: 6px; }
   .rseat__plus { width: 26px; height: 26px; }
@@ -929,9 +928,24 @@
 .rs[data-season="act3autochess"] .proto-start__deco { background: repeating-linear-gradient(135deg, rgba(226, 65, 44, .75) 0 5px, transparent 5px 11px), linear-gradient(90deg, rgba(143, 33, 23, .15), rgba(143, 33, 23, .45)); }
 .rs[data-season="act3autochess"] .rs-go.is-ready { background: linear-gradient(180deg, #ff8a6d, #e2412c); }
 
-.rseat-ai { padding: .3rem .45rem; background: var(--panel, #161c1e); min-width: 0; }
-.rseat-ai label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .4rem; }
-.rseat-ai select, .rs-bot-settings select { color: inherit; background: #22292a; border: 1px solid #526361; max-width: 100%; }
+.rseat-ai { font-size: calc(.16 * var(--t)); min-width: 0; margin: 0 .06rem .08rem; }
+.rseat-ai label { display: flex; align-items: center; gap: .08rem; }
+.rseat-ai label span { flex: none; }
+.rseat-ai select { min-width: 0; flex: 1; padding: .04rem; background: var(--bg-1); color: var(--text-hi); border: 1px solid var(--line-3); text-overflow: ellipsis; }
 .rseat-ai small { display: block; }
-.rs-bot-import { position: relative; display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: .10rem; }
+.rs-bot-import { position: relative; display: flex; justify-content: center; align-items: center; gap: .10rem; min-width: 0; }
+.rs-bot-import .btn { flex: none; }
+.rs-top__left .rs-bot-import .btn { min-width: 36px; min-height: 20px; height: 20px; padding: 0 4px; font-size: min(calc(.22 * var(--t)), calc(12px + var(--t-step) / 2)); }
+.rs-bot-import [role="status"] { max-width: min(24vw, 3.2rem); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .rs-bot-import [role="status"]:empty { display: none; }
+@media (max-height: 520px) and (max-width: 700px) {
+  /* Leave room for the selector even with a second line of plugin tags above the cards. */
+  .rseat.is-bot .rseat__top > span { padding-inline: 3px; font-size: min(calc(.26 * var(--t)), calc(11px + var(--t-step) / 2)); }
+  .rseat.is-offline .rseat__said:lang(en) { font-size: min(calc(.28 * var(--t)), calc(13px + var(--t-step) / 2)); }
+}
+@media (max-height: 520px), (max-width: 1000px) {
+  .rseat-ai { margin: 0; }
+  .rseat-ai label span { display: none; }
+  .rseat.is-bot .rseat__art > .avatar .avatar__tag { display: none; }
+  .rseat-ai select { padding: 1px; font-size: min(calc(.18 * var(--t)), calc(13px + var(--t-step) / 2)); }
+}

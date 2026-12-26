@@ -400,7 +400,8 @@ describe('multi-device (Chrome device emulation)', { skip: !ENABLED && 'set SP_E
     await page.close();
     // review regression: a narrow desktop window (half a 1080p screen, portrait monitor) cannot be "rotated" — no hint
     const desk = await browser.newPage();
-    await desk.setViewport({ width: 900, height: 1000 });
+    // A portrait window on a landscape monitor, including touch-enabled desktop hosts.
+    await desk.setViewport({ width: 900, height: 1000, isLandscape: true });
     await seedReleaseRead(desk);
     await desk.goto(`${base}/`, { waitUntil: 'networkidle0' });
     await desk.waitForSelector('.title-screen', { timeout: 10000 });

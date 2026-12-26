@@ -185,6 +185,9 @@ export async function startRealServer(opts = {}) {
   // under `node --test` the runner's marker would turn fastServer.mjs into a no-op module (it is not a test file)
   delete env.NODE_TEST_CONTEXT;
   if (opts.fast) {
+    // The accelerated test clock assumes the original decision windows. Tests for
+    // the extended AI server timers can still supply an explicit env override.
+    env.SP_PLAYER_DECISION_TIME_SCALE = '1';
     env.SP_TIMER_SCALE = String(opts.fast.timerScale ?? 1);
     env.SP_COMBAT_SPEED = String(opts.fast.combatSpeed ?? 2);
     // test hook of fastServer.mjs: the first round of every match (e.g. 'boss') + a starter kit of operators

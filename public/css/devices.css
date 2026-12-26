@@ -71,6 +71,13 @@ html:not(.sp-in-match) .toast-host { margin-top: var(--sa-t); }
   transform: translate(-50%, -50%);
   background: transparent; border: 0; box-shadow: none; clip-path: none; pointer-events: auto;
 }
+/* The match bond card clips at its edges. Keep the full tap area inside it without moving the visible ✕
+   (top/right .08rem, screens/bond.css) or making the card scroll horizontally on a phone. */
+.sp-coarse .match-bond-dialog .bpop__close::before {
+  --tap-inset: max(0px, calc((var(--tap-min) - var(--match-bond-close)) / 2 - .08rem));
+  left: calc(50% - var(--tap-inset));
+  top: calc(50% + var(--tap-inset));
+}
 /* The 交流 panel's pager (‹ dots ›) sits in the strip under the emote cells (panel y 1.97–2.31rem, css/emotes.css). Its
    hit areas stay inside that strip and never overlap each other: a centred 44 px area of ‹ / › covered the centres of
    the bottom-left / bottom-right emotes (a tap there turned the page or hit the disabled ‹), and 28 px dot areas 0.21rem

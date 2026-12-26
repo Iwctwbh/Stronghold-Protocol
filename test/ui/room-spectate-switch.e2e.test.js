@@ -37,7 +37,14 @@ for (const [engine, executablePath] of engines) test(`${engine}: a waiting-room 
     await host.open();
     await host.enter('凯尔希');
     const room = await host.createCoop();
-    assert.equal(await host.page.$eval('[data-testid="room-spectate"]', (b) => b.disabled), true, 'last human stays seated');
+    // A lone host can spectate before filling the room with AI and keeps ownership until another human joins.
+    assert.equal(await host.page.$eval('[data-testid="room-spectate"]', (b) => b.disabled), false);
+    await host.click('[data-testid="room-spectate"]');
+    await host.click('.modal__actions button', '转为观战');
+    await waitRole(host, true);
+    await waitHost(host);
+    await host.click('.specbar button', '入座');
+    await waitRole(host, false);
     await guest.open(`?room=${room.code}`);
     await guest.enter('阿米娅');
     await waitRole(guest, false);

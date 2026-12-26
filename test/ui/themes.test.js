@@ -301,14 +301,26 @@ test('theme paint rules are gated, and the sheets load after the device sheet', 
     if (!/--sp-(?:img|banner|c|slice)-/.test(`${selector}${body}`)) continue;
     assert.match(selector, /html\[data-sp-/, selector.trim());
   }
-  // a slice on the element itself keeps the element's own background in the centre (no fill); only the ::before frames
+  // A slice on the element itself keeps the element's own background in the centre (no fill). Pseudo-element frames
   // fill: they draw the whole picture, sliced instead of stretched, over that background (§37.204) — and the official
   // 卫戍协议终端 pack's ready button / 联防 plate / result box, drawn whole as the game's sliced Images (GitHub #963)
+  // devices.css expands the touch target on ::before. Keep each of these four frames on a separate, inset layer.
+  const buttonFrames = new Set([
+    'html[data-sp-match][data-sp-slice~="own_side_button"] .effect::after',
+    ...['.gm__corner .gm__gear', '.gm__corner .ewheel__btn:not(.has-sprite)', '.gm .fsbtn']
+      .map((s) => `html[data-sp-match][data-sp-slice~="own_menu_button"] ${s}::after`),
+  ]);
   for (const [, selector, body] of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!/border-image[^;}]*\bfill\b/.test(body)) continue;
     // …and the own avatar frame laid OVER the portrait (§37.455: 可露希尔's ranking frame, its window interior see-through)
-    for (const one of selector.split(',')) assert.match(one.trim(), /::before$|\[data-sp-own-around~="own_avatar_frame"\]\S* \.team \.pavatar::after$|^html\[data-sp-theme="ac_n_initial"\]\[data-sp-slice~="(?:prep_ready|coop|round_result|battleEnd|perfect)"\] /, one.trim());
+    for (const one of selector.split(',')) {
+      if (buttonFrames.delete(one.trim())) {
+        assert.match(body, /inset:\s*0;/);
+        assert.match(body, /pointer-events:\s*none;/);
+      } else assert.match(one.trim(), /::before$|\[data-sp-own-around~="own_avatar_frame"\]\S* \.team \.pavatar::after$|^html\[data-sp-theme="ac_n_initial"\]\[data-sp-slice~="(?:prep_ready|coop|round_result|battleEnd|perfect)"\] /, one.trim());
+    }
   }
+  assert.deepEqual([...buttonFrames], [], 'all sliced HUD buttons keep their touch target separate from their frame');
   // a theme portrait never makes the 盟约 shop row taller than its cards (§37.233: the empty band under them)
   const hasChar = /\.shopbar:not\(\.shopbar--reg\) \.funds\.has-char\s*\{([^{}]*)\}/.exec(clean);
   assert.ok(hasChar && /contain:\s*size/.test(hasChar[1]), 'the 盟约 funds column with a portrait is size-contained');

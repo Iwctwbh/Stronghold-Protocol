@@ -8,6 +8,11 @@ const ruleset = ['backups', 'bands', 'bonds', 'bosses', 'chess', 'choices', 'con
 const workerUrl = new URL('./browserBotWorker.js', import.meta.url);
 const worker = () => new Worker(workerUrl, { type: 'module' });
 
+/** Some strategy manifests already include their version in the display name. */
+export function botLabel({ name, version }) {
+  return !version || name.split(/\s+/).includes(version) ? name : name + ' ' + version;
+}
+
 function check(packageData) {
   return new Promise((resolve, reject) => {
     const instance = worker();

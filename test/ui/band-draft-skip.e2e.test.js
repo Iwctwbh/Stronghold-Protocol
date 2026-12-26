@@ -106,7 +106,8 @@ describe('strategy skip eligibility (real server, normal browser operations)', {
       await c.page.waitForSelector('.brief__foot .btn--primary');
       await click(c.page, '.brief__foot .btn--primary', '准备就绪');
     }
-    await host.waitForFunction(() => globalThis.__SP__.store.get().match.public?.phase === 'BAND_DRAFT');
+    await Promise.all(clients.map(({ page }) => page.waitForFunction(() =>
+      globalThis.__SP__.store.get().match.public?.phase === 'BAND_DRAFT')));
     return clients;
   }
   async function current(clients) {
@@ -119,6 +120,19 @@ describe('strategy skip eligibility (real server, normal browser operations)', {
       return c;
     }
     assert.fail('current human not found');
+  }
+  // current() reads the first browser's turn. Both the sender and that browser must have received
+  // the broadcast before looking up the next player, even when the sender is a guest.
+  async function waitForTurnChange(clients, player) {
+    const { me } = await state(player.page);
+    await Promise.all(clients.map(({ page }) => page.waitForFunction((id) => {
+      const pub = globalThis.__SP__.store.get().match.public;
+      return pub.phase !== 'BAND_DRAFT' || pub.draft.turn !== id;
+    }, {}, me)));
+  }
+  async function skipTurn(clients, player) {
+    await click(player.page, SKIP, '跳过');
+    await waitForTurnChange(clients, player);
   }
   async function capture(c, name) {
     // the button stands in the status line on the player's own turn only; off-turn it is absent (= disabled)
@@ -133,10 +147,11 @@ describe('strategy skip eligibility (real server, normal browser operations)', {
     observations.push(result);
     return result;
   }
-  async function confirm(c) {
+  async function confirm(clients, c) {
     await click(c.page, '.dband:not(.is-taken)');
     await click(c.page, '.draft-detail__btns .btn--primary', '确认选择');
     await c.page.waitForFunction(() => !!globalThis.__SP__.store.get().match.private?.bandId);
+    await waitForTurnChange(clients, c);
   }
   async function close(clients) {
     const runtimeErrors = clients.flatMap((c) => c.errors);
@@ -163,7 +178,7 @@ describe('strategy skip eligibility (real server, normal browser operations)', {
           assert.equal((await state(c.page)).draft.turn, s.me);
           assert.equal(c.frames.length, before);
         }
-        await confirm(c);
+        await confirm(clients, c);
       }
       await clients[0].page.waitForFunction(() => globalThis.__SP__.store.get().match.public?.phase !== 'BAND_DRAFT');
     } finally { await close(clients); }
@@ -176,13 +191,10 @@ describe('strategy skip eligibility (real server, normal browser operations)', {
       const firstId = (await state(first.page)).me;
       const waiting = clients.find((c) => c !== first);
       assert.equal((await capture(waiting, '3p-waiting')).disabled, true);
-      await click(first.page, SKIP, '跳过');
-      await first.page.waitForFunction((id) => globalThis.__SP__.store.get().match.public.draft.turn !== id, {}, firstId);
+      await skipTurn(clients, first);
       const second = await current(clients);
-      await click(second.page, SKIP, '跳过');
-      const secondId = (await state(second.page)).me;
-      await second.page.waitForFunction((id) => globalThis.__SP__.store.get().match.public.draft.turn !== id, {}, secondId);
-      await confirm(await current(clients));
+      await skipTurn(clients, second);
+      await confirm(clients, await current(clients));
       await first.page.waitForFunction((id) => globalThis.__SP__.store.get().match.public.draft.turn === id, {}, firstId);
       const spent = await capture(first, '3p-spent-quota-with-successor');
       assert.equal(spent.draft.skipsLeft[firstId], 0);
@@ -192,9 +204,9 @@ describe('strategy skip eligibility (real server, normal browser operations)', {
       await first.page.click(SKIP);
       await new Promise((resolve) => setTimeout(resolve, 150));
       assert.equal(first.frames.length, before);
-      await confirm(first);
+      await confirm(clients, first);
       assert.equal((await capture(first, '3p-already-selected')).disabled, true);
-      await confirm(await current(clients));
+      await confirm(clients, await current(clients));
     } finally { await close(clients); }
   });
 
@@ -202,7 +214,7 @@ describe('strategy skip eligibility (real server, normal browser operations)', {
     const clients = await draft(1, 'solo');
     try {
       assert.equal(await clients[0].page.$(SKIP), null);
-      await confirm(clients[0]);
+      await confirm(clients, clients[0]);
     } finally { await close(clients); }
   });
 });

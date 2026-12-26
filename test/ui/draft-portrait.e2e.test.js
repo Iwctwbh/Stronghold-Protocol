@@ -18,9 +18,12 @@ test('Blaze the Igniting Spark keeps her face inside the strategy name card (#88
       await net.request('room.create', { mode: 'coop', difficulty: 'NORMAL' });
     });
     await c.page.waitForSelector('[data-testid="seat-card-pick"]');
+    // A backup or cross-period entry can appear before the room's chess list
+    // arrives. The merged list then reorders that same button out of view.
+    await c.page.waitForFunction(() => ['chess', 'backups', 'card-roster'].every((key) =>
+      globalThis.__SP__.data.status(key) === 'ready'));
     await c.click('[data-testid="seat-card-pick"]');
     const pick = '.cardpick__op[data-char="char_1040_blaze2"]';
-    // the picker lists the operators once the room screen's chess data has loaded (requested as the room opens)
     await c.page.waitForSelector(pick);
     await c.page.$eval(pick, (el) => el.scrollIntoView({ block: 'center' }));
     await c.click(pick);

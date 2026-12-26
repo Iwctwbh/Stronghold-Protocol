@@ -1385,10 +1385,14 @@
 
 .gm-ai-journal {
   position: fixed; z-index: 42; color: #e8f4ef; background: #12211ff5;
+  --journal-top: max(22%, 2.4rem, calc(var(--gm-cd-foot, 0rem) + .3rem));
+  top: var(--journal-top); right: 16px; width: min(300px, calc(100vw - 24px));
+  display: flex; flex-direction: column; max-height: calc(100% - var(--journal-top) - var(--journal-bottom, 0px)); overflow: hidden;
   border: 1px solid #536b63; border-radius: 6px; box-shadow: 0 5px 20px #0007;
   font-size: max(calc(.16 * var(--t)), 12px); line-height: 1.4;
 }
-.gm-ai-journal { top: 22%; right: 16px; width: min(300px, calc(100vw - 24px)); overflow: hidden; }
+/* Leave the .gm__watching strip and its return button clear when scouting on a short screen. */
+.gm--prep .gm-ai-journal { --journal-bottom: 1.2rem; }
 .gm-ai-journal header { cursor: grab; touch-action: none; padding: 9px 12px; color: #9eb8ad; background: #1a302b; }
 .gm-ai-journal header strong { display: block; color: #fff; font-size: max(calc(.2 * var(--t)), 15px); margin-block: 2px; }
 .gm-ai-journal header select {
@@ -1403,13 +1407,24 @@
   font: inherit;
   font-size: max(calc(.19 * var(--t)), 14px);
 }
-.gm-journal-strategy { display: block; color: #a1e2cb; overflow-wrap: anywhere; }
+.gm-journal-strategy { display: block; color: #a1e2cb; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .gm-ai-journal nav { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 10px; }
 .gm-ai-journal nav { border-bottom: 1px solid #354a43; }
 .gm-ai-journal nav b { min-width: 30px; text-align: center; }
+.gm-journal-step .icon { display: none; }
 .gm-journal-current { margin-inline-start: auto; }
 .gm-journal-control { position: relative; }
-.gm-journal-control--overlay, .gm-journal-control--settlement {
+/* On its own row Export fits between the last team portrait and an open detail card. */
+@media (max-width: 767px) {
+  .gm-journal-control--corner { margin-inline: auto; }
+}
+/* Setup screens use their own footer layout. A fixed overlay covered the reroll text and draft hint. */
+.gm-journal-control--setup { flex: none; }
+.brief__foot > .gm-journal-control--setup { margin-inline-end: auto; }
+.brief--reg > .gm-journal-control--setup { align-self: flex-start; margin: .08rem .2rem .1rem; }
+.brief--reg .gm-journal-control--setup + .brief-reroll__text { flex: 1; }
+.draft-order__foot { flex: none; display: flex; align-items: center; gap: .12rem; }
+.gm-journal-control--settlement {
   position: absolute; z-index: 42; left: max(.24rem, env(safe-area-inset-left));
   bottom: max(.24rem, env(safe-area-inset-bottom)); color: #e8f4ef; font-size: max(calc(.16 * var(--t)), 12px);
 }
@@ -1424,7 +1439,8 @@
 }
 .gm-ai-journal button:enabled:hover, .gm-journal-control__action:enabled:hover { border-color: #9ee8cd; }
 .gm-ai-journal button:disabled, .gm-journal-control button:disabled { opacity: .48; }
-.gm-ai-journal ol { margin: 0; padding: 0 10px 26px; list-style: none; max-height: min(32vh, 260px); overflow: auto; }
+/* Leave a gutter for the resize grip even when scrolled partway through the log. */
+.gm-ai-journal ol { margin: 0; padding: 0 10px 0 27px; list-style: none; max-height: min(32vh, 260px); overflow: auto; }
 .gm-ai-journal ol > li { padding: 6px 2px; }
 .gm-ai-journal ol > li + li { border-top: 1px solid #354a4380; }
 .gm-journal-shop { list-style: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; margin: 4px 0 0; padding: 0; }
@@ -1433,8 +1449,16 @@
   background: #23342f; padding: 2px 4px; border-radius: 2px;
 }
 
-.gm-ai-journal.is-resized { display: flex; flex-direction: column; }
 .gm-ai-journal.is-resized ol { flex: 1 1 auto; min-height: 0; max-height: none; }
+@media (max-height: 500px) {
+  .gm-ai-journal { width: min(36vw, 280px); min-width: min(235px, 100vw); right: 8px; }
+  .gm-ai-journal header, .gm-ai-journal nav { padding: 4px 8px; }
+  .gm-ai-journal nav { flex-wrap: nowrap; gap: 4px; }
+  .gm-ai-journal .gm-journal-step { flex: none; padding: 2px 6px; }
+  .gm-journal-step .icon { display: block; width: 16px; height: 16px; }
+  .gm-journal-step span { display: none; }
+  .gm-journal-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .gm-ai-journal .gm-journal-resize {
   position: absolute; bottom: 1px; left: 1px; display: grid; place-items: center;
   width: 26px; min-height: 26px; padding: 0; border: 0; background: transparent;

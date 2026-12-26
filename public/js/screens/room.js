@@ -63,6 +63,7 @@ import {
   TextField,
 } from '../ui/components.js';
 import { toast, toastError } from '../ui/toasts.js';
+import { SHORT_SCREEN_QUERY, useMediaQuery } from '../ui/device.js';
 import { TestMark } from '../ui/testConsole.js';
 import { copyText } from '../ui/clipboard.js';
 import { GuideButton } from '../ui/guide.js';
@@ -375,6 +376,7 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
       ${offline ? html`<span class="rseat__lost"><${Icon} name="wifiOff" />${t('连接中断')}</span>` : null}
       <div class="rseat__low">
         ${art ? html`<span class="seat__op">${operator?.name || ''}</span>` : null}
+        ${seat.isBot ? html`<${BotSeatStrategy} room=${room} index=${index} myId=${myId} host=${facts.isHost} busy=${!!busy} request=${aiRequest} />` : null}
         <span class=${`rseat__state seat__state--${state}`}>
           <span class="rseat__box">${lit ? html`<${Icon} name="check" />` : null}</span>
           <span class="rseat__said">${state === 'ready' ? t('已就绪') : state === 'host' ? t('待命中') : state === 'offline' ? t('连接中断') : t('准备中')}</span>
@@ -390,7 +392,6 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
       return html`<button type="button" class="rseat__spectate" data-testid="seat-spectate" disabled=${!!why || !!busy}
         onClick=${onSpectate} title=${why || t('转为观战')} aria-label=${t('转为观战')}><${Icon} name="eye" /></button>`;
     })() : null}
-    ${seat.isBot ? html`<${BotSeatStrategy} room=${room} index=${index} myId=${myId} host=${facts.isHost} busy=${!!busy} request=${aiRequest} />` : null}
     <div class="rseat__plate">
       ${isMe ? html`<span class="rseat__me" role="img" aria-label=${t('你')} title=${t('你')}><${Icon} name="info" /></span>` : null}
       <${AvatarFrame} size="sm" name=${seat.name} seat=${index} bot=${seat.isBot} self=${isMe} />
@@ -402,19 +403,17 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
 
 /** 观战席: the room's spectators (host: ✕ frees a seat), and 入座 for a spectator while a player seat is free.
  *  More than SPECTATOR_STRIP_INLINE names use SpectatorPill so the strip stays one row (room.css). */
-function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate, gameVersion, aiRequest }) {
+function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate, folderImport }) {
   if (room.mode === 'solo') return null;
   const reason = spectateSwitchReason(room);
   const compact = spectatorStripCompact(facts.spectators.length);
-  const canImport = !!room.ai && !room.test;
-  return html`<section class=${`specbar${canImport ? ' specbar--ai' : facts.spectators.length ? '' : ' specbar--empty'}${compact ? ' specbar--compact' : ''}`} aria-label=${t('观战席')}>
+  return html`<section class=${`specbar${folderImport ? ' specbar--ai' : facts.spectators.length ? '' : ' specbar--empty'}${compact ? ' specbar--compact' : ''}`} aria-label=${t('观战席')}>
     <div class="specbar__tools">
       <span class="specbar__label"><${Icon} name="eye" />${t('观战席')}<b class="num">${facts.spectators.length}</b></span>
       ${facts.spectating && facts.emptySeats > 0 ? html`<${Button} size="sm" icon="user" loading=${busy === 'sit'} onClick=${onSit}>${t('入座')}<//>` : null}
       ${facts.mine ? html`<${Button} variant="secondary" size="sm" icon="eye" disabled=${!!reason || !!busy} loading=${busy === 'spectate'}
         title=${reason || t('转为观战')} data-testid="room-spectate" onClick=${onSpectate}>${t('转为观战')}<//>` : null}
-      ${canImport ? html`<${BotFolderImport} key=${room.code + gameVersion} room=${room} myId=${myId} busy=${!!busy}
-        gameVersion=${gameVersion} request=${aiRequest} />` : null}
+      ${folderImport}
     </div>
     ${compact
       ? html`<${SpectatorPill} spectators=${facts.spectators} myId=${myId} isHost=${!!facts.isHost} onRemove=${facts.isHost ? onRemove : null} />`
@@ -541,6 +540,7 @@ const PROPOSE_RETRY_MS = 1200;
 
 /** Room screen component. */
 export function RoomScreen() {
+  const shortScreen = useMediaQuery(SHORT_SCREEN_QUERY);
   const room = useStore((s) => s.room);
   const me = useStore((s) => s.me, shallowEqual);
   // 规程's official 请选择模拟难度 for the difficulty pill, unless 设置「经典界面」 keeps the earlier one (§37.397)
@@ -763,6 +763,12 @@ export function RoomScreen() {
   // the room's version (DESIGN §35.23): the pill and ⚙'s row on a server that enables versions (or in a version room)
   const vote = versionVoteOf(room);
   const curVersion = roomVersion(room);
+  // Phones without spectators give that row back to the seat cards. Keep the
+  // folder picker with the room tools in that layout.
+  const compactImport = shortScreen && !facts.spectators.length;
+  const folderImport = coop && room.ai && !room.test ? html`<${BotFolderImport} key=${room.code + curVersion}
+    room=${room} myId=${me.playerId} busy=${!!busy} gameVersion=${curVersion ?? DEFAULT_VERSION}
+    request=${aiRequest} compact=${compactImport} />` : null;
   const showVersion = Array.isArray(versions) || curVersion !== DEFAULT_VERSION;
   const versionWhy = !online ? t('连接中断，请稍候重试')
     : vote ? t('切换版本投票进行中，请等投票结束')
@@ -792,8 +798,7 @@ export function RoomScreen() {
   };
 
   // the room wears its version's season look like the lobby (规程: data-season="act3autochess", room.css)
-  const aiSpec = !!room.ai && !room.test;
-  return html`<div class=${`screen room-screen rs${coop ? '' : ' rs--solo'}${aiSpec ? ' rs--ai-spec' : ''}`} data-season=${seasonOf(roomVersion(room))} style=${`--d-color:${room.modeId ? info.color : DIFFICULTY_COLORS[room.difficulty] || 'var(--amber)'}; --n:${facts.seats.length}`}>
+  return html`<div class=${`screen room-screen rs${coop ? '' : ' rs--solo'}`} data-season=${seasonOf(roomVersion(room))} style=${`--d-color:${room.modeId ? info.color : DIFFICULTY_COLORS[room.difficulty] || 'var(--amber)'}; --n:${facts.seats.length}`}>
     <div class="rs__bg" aria-hidden="true"></div>
     <header class="topbar rs-top">
       <div class="topbar__left rs-top__left">
@@ -811,6 +816,7 @@ export function RoomScreen() {
           <${GuideButton} class="room-guide" variant="secondary" square=${true} />
         </div>
         <${PluginTag} room=${room} myId=${me.playerId} />
+        ${compactImport ? folderImport : null}
       </div>
       <div class="rs-top__right">
         <${LoadoutButton} from="room" size="md" class="hub-plate hub-plate--loadout rs-loadout room-loadout" label=${officialProto ? t('物资调配处') : t('干员调配')} />
@@ -846,7 +852,7 @@ export function RoomScreen() {
       </aside>`}
     </main>
     <${SpectatorBar} room=${room} facts=${facts} myId=${me.playerId} busy=${busy} onRemove=${removeSpectator} onSit=${sit} onSpectate=${spectate}
-      gameVersion=${curVersion ?? DEFAULT_VERSION} aiRequest=${aiRequest} />
+      folderImport=${compactImport ? null : folderImport} />
     <${VersionVote} room=${room} />
     ${bannerText ? html`<p class="rs-verbanner" data-testid="version-banner"><${Icon} name="info" />${bannerText}</p>` : null}
 

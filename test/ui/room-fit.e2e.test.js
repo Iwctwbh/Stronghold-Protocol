@@ -200,11 +200,7 @@ describe('the waiting room\'s text fit (real server, headless Chrome)', { skip: 
         // name, a doctor whose connection dropped (连接中断 on the art and as the state). The plugin fields are written into
         // the page's store after the server's last room.state (a fixture: there is no plugin pack here). On a phone the
         // 插件内容就绪 tag gives way (§35.18 review of the text-fit fixes: with it the host's state sat below the art on the
-        // 640 / 667 px phones at 大 / 特大 in English and Japanese). Known and listed in §35.18's leftovers: on the 640 px
-        // phone at 大 / 特大 in English an offline doctor's 「Disconnected」 is wider than the card (it breaks, and at 特大
-        // also runs below the art) — let through here, every other case must fit
-        const leftover = (ts, size, p) => ['lg', 'xl'].includes(ts) && size[0] <= 640 && lang === 'en'
-          && /^(y past div\.seat__art|broken inside a word \([^)]*\)): span\.rseat__said "Disconnected"$/.test(p);
+        // 640 / 667 px phones at 大 / 特大 in English and Japanese).
         // (without the spectator: with the 观战席 row as well, the most crowded room, the cards are shorter still — §35.18's
         // leftovers)
         assert.equal(await request(spec, 'room.leave', {}), 'ok');
@@ -227,9 +223,10 @@ describe('the waiting room\'s text fit (real server, headless Chrome)', { skip: 
             await sleep(150);
             for (const [who, c, offline] of [['host', host, false], ['doctor', guest, false], ['host', host, true]]) {
               await modded(c, offline);
+              await c.page.waitForFunction(off => !!document.querySelector('.rs-seats .rseat.is-offline') === off, {}, offline);
               await settled(c.page);
               assert.equal(await c.page.$$eval('.room-screen .rseat__tag', (els) => els.length), 4, 'two tags on each doctor\'s card');
-              for (const p of await check(c.page)) if (!leftover(ts, size, p)) bad.push(`${lang} ${ts} ${size.join('×')} ${who}, modded${offline ? ', the doctor offline' : ''}: ${p}`);
+              for (const p of await check(c.page)) bad.push(`${lang} ${ts} ${size.join('×')} ${who}, modded${offline ? ', the doctor offline' : ''}: ${p}`);
             }
           }
         }
@@ -359,7 +356,7 @@ describe('the waiting room\'s text fit (real server, headless Chrome)', { skip: 
           if (shape.who !== 0) bad.push(`${at}: ${shape.who} inline names`);
           if (!shape.pill) bad.push(`${at}: the roster control is missing`);
           if (!shape.compact) bad.push(`${at}: the bar is not compact`);
-          if (!/8\/8/.test(shape.label.replace(/\s/g, ''))) bad.push(`${at}: label ${JSON.stringify(shape.label)}`);
+          if (shape.label.replace(/\s/g, '') !== 'Spectators8') bad.push(`${at}: label ${JSON.stringify(shape.label)}`);
           for (const p of await check(host.page)) bad.push(`${at}: ${p}`);
         }
       }

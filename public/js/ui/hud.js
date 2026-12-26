@@ -363,11 +363,9 @@ export function tempReadyReason(priv, config = data.get('config')) {
 }
 
 /**
- * Ready toggle (PREP only). Disabled while the temp row holds pieces or a personal choice (教鞭) is open — the reason shows
- * under it (not only on hover): "临时整备区 N 个单位待处理" (user playtest #3 item 3), "请先完成教鞭选择".
- * @param {{ priv:any, onToggle:(ready:boolean)=>void, busy?:boolean, readyCount?:number, total?:number, observerReady?:boolean|null }} props
  * Ready toggle (PREP only). Regulation overflow asks for confirmation; other seasons still block it.
  * A pending choice blocks Ready. The reason shows under it (not only on hover): "临时整备区 N 个单位待处理" (user playtest #3 item 3), "请先完成教鞭选择".
+ * @param {{ priv:any, onToggle:(ready:boolean)=>void, busy?:boolean, readyCount?:number, total?:number, observerReady?:boolean|null }} props
  */
 export function ReadyToggle({ priv, onToggle, busy, readyCount, total, pack = null, corner = false, observerReady = null }) {
   const ready = observerReady ?? !!priv?.ready;
@@ -537,11 +535,9 @@ export function TopBar({ pub, priv, conn, hud, total, drawer, onExit, onDrawer, 
   const settings = useSettings();
   const pack = usePrefabPack(data.get('local')?.groups, settings?.uiTheme);
   const pf = packHud(pack);
-  const showPrefabClock = pf.countdown && !(pub?.decisionTotalSeconds > 99);
-  const pfRemain = showPrefabClock ? (frozenSecs != null ? frozenSecs : secondsLeft(pub?.deadline)) : null;
-  // untimed: the solo rest shows the pack's single-player picture (content_single_plain); elsewhere nothing, like the
-  // hand-made countdown (user playtest #4 item 3)
-  const pfClock = showPrefabClock && (pfRemain != null || (phase === PHASE.PREP && (playerCount ?? 1) <= 1));
+  const pfRemain = pf.countdown ? (frozenSecs != null ? frozenSecs : secondsLeft(pub?.deadline)) : null;
+  // The untimed manual spectator gate uses the same ready holder as untimed solo prep.
+  const pfClock = pf.countdown && (pfRemain != null || (phase === PHASE.PREP && (!!roundReady || (playerCount ?? 1) <= 1)));
   const corner = useMemo(() => (pf.countdown && pf.ready ? cornerOffset(pack) : null), [pack, pf.countdown, pf.ready]);
   useTicker(pf.countdown && frozenSecs == null && pfRemain != null ? 1000 : 0);
   const onLeft = () => (pen ? onPen(false) : onDrawer('info'));
@@ -601,8 +597,8 @@ export function TopBar({ pub, priv, conn, hud, total, drawer, onExit, onDrawer, 
     </div>
 
     <div class="gtop__right">
-      <div class=${cx('gtop__clock', showPrefabClock && 'gtop__clock--pf')} style=${corner ? { '--pf-rx': corner.x, '--pf-ry': corner.y } : null}>
-        ${showPrefabClock
+      <div class=${cx('gtop__clock', pf.countdown && 'gtop__clock--pf')} style=${corner ? { '--pf-rx': corner.x, '--pf-ry': corner.y } : null}>
+        ${pf.countdown
           ? (pfClock ? html`<div class="pfclock" role="timer" aria-label=${pfRemain == null ? t('无倒计时') : t('剩余{remain}秒', { remain: pfRemain })}>
               <${RegCountdown} pack=${pack} remain=${pfRemain} total=${total ?? null} ready=${showReady && (observerReady ?? !!priv?.ready)} still=${!settings?.themeMotion} />
             </div>` : null)

@@ -1,6 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { journalBotOptions, journalDownload } from '../../public/js/ui/operationJournal.js';
+import { eventLabel, journalBotOptions, journalDownload } from '../../public/js/ui/operationJournal.js';
+import { botLabel } from '../../public/js/browserBots.js';
+
+test('setup actions have readable labels in the journal and local archive', () => {
+  assert.equal(eventLabel({ kind: 'g.infoReady' }), '确认本局信息');
+  assert.equal(eventLabel({ kind: 'g.bandSkip' }), '跳过选择');
+  assert.equal(eventLabel({ kind: 'g.diyBring' }), '选择自编');
+});
+
+test('strategy names show the actual package version once in the room and journal', () => {
+  assert.equal(botLabel({ name: 'Demo 2.6.21 preview', version: '2.6.21' }), 'Demo 2.6.21 preview');
+  assert.equal(botLabel({ name: 'Demo 2.6.21', version: '2.6.2' }), 'Demo 2.6.21 2.6.2');
+});
 
 test('journal downloads name the room, game and UTC timestamp and preserve the server timestamp', () => {
   const log = { roomCode: 'abcd', matchNo: 2, serverVersion: '0.4.1', partial: true,

@@ -250,14 +250,12 @@ export function GameScreen() {
   }
   const mode = phaseMode(pub.phase);
   let body;
-  let usesField = false;
   if (hasResult || mode === 'result') body = html`<${ResultScreen} />`;
   else if (mode === 'briefing') body = html`<${BriefingScreen} />`;
   else if (mode === 'diy') body = html`<${DiyCheckScreen} />`;
   else if (mode === 'draft' || held) body = html`<${BandDraftScreen} held=${held} />`;
-  else { body = html`<${MatchScreen} />`; usesField = true; }
+  else body = html`<${MatchScreen} />`;
   return html`${body}
-    ${usesField || hasResult || mode === 'result' ? null : html`<${JournalControls} location="overlay" />`}
     ${voteRoom && (hasResult || mode === 'result') ? html`<${VersionVote} room=${voteRoom} class="vervote--float" />` : null}
     ${(away || autoplay) && !hasResult && mode !== 'result' && !ended ? html`<${AwayOverlay} />` : null}
     ${ended && !hasResult && mode !== 'result' ? html`<${MatchEnded} />` : null}
@@ -2136,7 +2134,7 @@ function MatchScreen() {
     ${viewKind === 'loading' ? html`<div class="gm__loading"><${Spinner} label="LOADING FIELD" /></div>` : null}
     <div class="gm__vignette" aria-hidden="true"></div>
     <${AiJournalPanel} bot=${pub?.players?.find(p => p?.isBot && p.playerId === strip.ownerId)} bots=${pub?.players} journal=${pub?.botOps}
-      onSelect=${watchPlayer} />
+      onSelect=${watchPlayer} clockStyle=${cdFootStyle} />
     ${tempNotice ? html`<${TempRowNotice} equipHand=${equipHand} view=${view} count=${temp.count} items=${temp.items} label=${!drag && !facing}
       ready=${phase === PHASE.PREP && !!priv?.ready} />` : null}
     ${showPrep && view && viewKind !== 'loading' && priv && !pen ? html`<${StandInTags} view=${view} priv=${priv} getChess=${gd.chess} backups=${gd.backups} diyData=${{ chess: data.get('chess'), backups: data.get('backups') }} />` : null}

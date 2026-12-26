@@ -3,6 +3,7 @@ import { html, Icon } from './components.js';
 import { t, N_ } from '../../../shared/i18n.js';
 import { data } from '../data.js';
 import { net } from '../net.js';
+import { botLabel } from '../browserBots.js';
 
 /** AI seats a spectator may inspect, in roster order. */
 export function journalBotOptions(bots) {
@@ -43,7 +44,7 @@ export function JournalControls({ log = null, location = 'corner' }) {
     try { await net.request('g.botOpsExport', {}); } catch { setError(true); }
     finally { setBusy(false); }
   }
-  const compact = location === 'corner';
+  const compact = location === 'corner' || location === 'setup';
   const label = t('导出操作日志');
   return html`<div class=${'gm-journal-control gm-journal-control--' + location}>
     <button type="button" data-testid="journal-export" class=${compact ? 'gm__gear' : 'gm-journal-control__action'} disabled=${busy}
@@ -55,6 +56,7 @@ export function JournalControls({ log = null, location = 'corner' }) {
 }
 
 const kinds = {
+  'g.infoReady': N_('确认本局信息'), 'g.bandSkip': N_('跳过选择'), 'g.diyBring': N_('选择自编'),
   'g.buy': N_('购买商品'), 'g.sell': N_('出售干员'), 'g.refresh': N_('刷新商店'),
   'g.freeze': N_('冻结商店'), 'g.levelUp': N_('升级商店'), 'g.command': N_('使用策略主动技能'),
   'g.commandChoice': N_('选择策略奖励'), 'g.band': N_('选择策略'), 'g.move': N_('移动干员'), 'g.art': N_('施放术法装置'),
@@ -106,7 +108,7 @@ function commandTargetLabel(target) {
   return entryName(target) || t('干员') + ' #' + target.uid;
 }
 
-export function AiJournalPanel({ bot, bots = null, journal, onSelect = null }) {
+export function AiJournalPanel({ bot, bots = null, journal, onSelect = null, clockStyle = null }) {
   const [selected, setRound] = useState(null);
   const [position, setPosition] = useState(null);
   const drag = useRef(null);
@@ -114,12 +116,19 @@ export function AiJournalPanel({ bot, bots = null, journal, onSelect = null }) {
   const id = bot?.playerId;
   const options = journalBotOptions(bots);
   useEffect(() => setRound(null), [id]);
+  // A desktop drag can leave the whole header (and resize grip) outside a phone viewport.
+  useEffect(() => {
+    const fit = () => setPosition(p => p && p.left + (p.width ?? 300) <= innerWidth
+      && p.top + (p.height ?? 192) <= innerHeight ? p : null);
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
   const all = [...(journal?.history ?? []), ...(journal ? [{ round: journal.round, events: journal.events }] : [])];
   const index = Math.max(0, selected === null ? all.length - 1 : all.findIndex(x => x.round === selected));
   const page = all[index];
   const entries = page?.events?.filter(e => e.playerId === id) ?? [];
   if (!bot || !journal || !page) return null;
-  const strategy = bot.clientStrategy ? bot.clientStrategy.name + ' ' + bot.clientStrategy.version : bot.botStrategy;
+  const strategy = bot.clientStrategy ? botLabel(bot.clientStrategy) : bot.botStrategy;
   function start(e) {
     if (e.button !== 0) return;
     const r = e.currentTarget.parentElement.getBoundingClientRect();
@@ -166,14 +175,22 @@ export function AiJournalPanel({ bot, bots = null, journal, onSelect = null }) {
     setRound(null);
     onSelect?.(next);
   }
-  return html`<aside class=${position?.height ? 'gm-ai-journal is-resized' : 'gm-ai-journal'} style=${position}>
+  // A manually moved or resized journal can use the whole viewport.
+  const style = position ? { ...position, '--journal-top': position.top + 'px', '--journal-bottom': '0px' } : clockStyle;
+  return html`<aside class=${position?.height ? 'gm-ai-journal is-resized' : 'gm-ai-journal'} style=${style}>
     <header onPointerDown=${start} onPointerMove=${move} onLostPointerCapture=${() => { drag.current = null; }}>${t('AI 操作日志')}
       ${options.length > 1 ? html`<select aria-label=${t('选择观战 AI')} value=${id} onPointerDown=${(e) => e.stopPropagation()} onChange=${choose}>
         ${options.map((p) => html`<option key=${p.playerId} value=${p.playerId}>${p.name || t('AI 队友')}</option>`)}
       </select>` : html`<strong>${bot.name}</strong>`}
-      ${strategy ? html`<span class="gm-journal-strategy" title=${t('AI 策略')}>${strategy}</span>` : null}</header>
-    <nav aria-label=${t('回合')}><button type="button" disabled=${index === 0} onClick=${() => setRound(all[index - 1].round)}>${t('上一回合')}</button>
-      <b>R${page.round}</b><button type="button" disabled=${index >= all.length - 1} onClick=${() => setRound(index + 1 === all.length - 1 ? null : all[index + 1].round)}>${t('下一回合')}</button>
+      ${strategy ? html`<span class="gm-journal-strategy" title=${strategy}>${strategy}</span>` : null}</header>
+    <nav aria-label=${t('回合')}>
+      <button type="button" class="gm-journal-step" aria-label=${t('上一回合')} title=${t('上一回合')}
+        disabled=${index === 0} onClick=${() => setRound(all[index - 1].round)}>
+        <${Icon} name="chevronLeft" /><span>${t('上一回合')}</span></button>
+      <b>R${page.round}</b>
+      <button type="button" class="gm-journal-step" aria-label=${t('下一回合')} title=${t('下一回合')}
+        disabled=${index >= all.length - 1} onClick=${() => setRound(index + 1 === all.length - 1 ? null : all[index + 1].round)}>
+        <${Icon} name="chevronRight" /><span>${t('下一回合')}</span></button>
       ${selected === null ? null : html`<button type="button" class="gm-journal-current" onClick=${() => setRound(null)}>${t('当前回合')}</button>`}</nav>
     <ol>${entries.map(e => html`<li key=${e.n}>
       <span>${eventLabel(e)} ${e.kind === 'clientFallback' && fallbackReason[e.reason] ? t(fallbackReason[e.reason]) : entryName(e)}${e.commandTarget ? ' → ' + commandTargetLabel(e.commandTarget) : ''}${e.targetId && e.outcome !== 'merged' ? ' → ' + (e.targetName || data.lookup('chess', e.targetId)?.name || e.targetId) : ''} ${e.level ? 'Lv.' + e.level : ''} ${e.price != null && !(e.kind === 'shop' && e.funds != null) ? e.price + ' ' + t('资金') : ''} ${e.to?.area === 'board' ? '(' + e.to.row + ', ' + e.to.col + ') ' + (e.dir || e.to.dir || '') : ''}${e.detail ? ' · ' + e.detail : ''}</span>

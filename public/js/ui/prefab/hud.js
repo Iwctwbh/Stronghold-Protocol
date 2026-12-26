@@ -146,16 +146,16 @@ export function RegCountdown({ pack, remain, total = null, ready = false, still 
     const fills = new Map();
     const active = new Map();
     const text = ref(prefab, '_textCountDown');
-    if (Number.isInteger(text)) texts.set(text, remain == null ? '' : String(Math.min(99, Math.max(0, remain))).padStart(2, '0'));
+    if (Number.isInteger(text)) texts.set(text, remain == null ? '' : String(Math.max(0, remain)).padStart(2, '0'));
     const bar = ref(prefab, '_progressBar');
     if (Number.isInteger(bar)) sliders.set(bar, frac);
     for (const n of prefab.scripts || []) for (const id of (Array.isArray(n?.refs?._progressImgsFill) ? n.refs._progressImgsFill : [])) fills.set(id, frac);
-    return { texts, sliders, fills, active };
+    return { texts, sliders, fills, active, fitBitmapId: remain > 99 ? text : null };
   }, [prefab, remain, frac]);
   if (!prefab || !binds) return null;
   // [ASSUMED] root_sp's hand is a tutorial pointer: the theme previews never show it
   return html`<${PrefabView} pack=${pack} prefab=${prefab} status=${countdownStatus({ remain, ready, warnAt })} texts=${binds.texts}
-    sliders=${binds.sliders} fills=${binds.fills} active=${binds.active} hide=${CD_HIDE} scale=${OFFICIAL_SCALE} className="pf--cd" still=${still} />`;
+    sliders=${binds.sliders} fills=${binds.fills} active=${binds.active} fitBitmapId=${binds.fitBitmapId} hide=${CD_HIDE} scale=${OFFICIAL_SCALE} className="pf--cd" still=${still} />`;
 }
 
 const CD_HIDE = Object.freeze(['root_sp']);

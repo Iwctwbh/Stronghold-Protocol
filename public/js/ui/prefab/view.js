@@ -632,12 +632,15 @@ function SpineSlot({ character }) {
   return html`<i class="pf__spine" ref=${ref} aria-hidden="true"></i>`;
 }
 
-/** Bitmap-font text: one sprite per glyph. @param {{ text: string, font: any, align: number }} props */
-function BitmapText({ text, font, align }) {
+/** Bitmap-font text: one sprite per glyph. @param {{ text: string, font: any, align: number, scale?: number }} props */
+function BitmapText({ text, font, align, scale = 1 }) {
   const chars = [...String(text)];
   const row = Math.floor(align / 3);
   const col = align % 3;
   return html`<span class="pf__btext" style=${{
+    ...(scale < 1 ? {
+      transform: `scale(${scale})`, transformOrigin: ['left', 'center', 'right'][col] + ' center',
+    } : {}),
     justifyContent: col === 0 ? 'flex-start' : col === 2 ? 'flex-end' : 'center',
     alignItems: row === 0 ? 'flex-start' : row === 2 ? 'flex-end' : 'center',
   }}>${chars.map((ch, i) => {
@@ -708,7 +711,7 @@ function PNodeView({ box, pack, fit, pose, idx, spine = null }) {
     const bitmap = pack.fonts[t.font];
     const [r, g, b, a] = mixColor(t.color, pose?.color.get(n));
     if (bitmap) {
-      graphic = html`<i class="pf__g pf__t" style=${{ opacity: a < 1 ? String(a) : undefined }}><${BitmapText} text=${box.text} font=${bitmap} align=${align} /></i>`;
+      graphic = html`<i class="pf__g pf__t" style=${{ opacity: a < 1 ? String(a) : undefined }}><${BitmapText} text=${box.text} font=${bitmap} align=${align} scale=${fit.get(n)} /></i>`;
     } else {
       const [family, weight] = fontFace(t.font);
       const size = fit.get(n) ?? num(t.fontSize, 14);
@@ -731,8 +734,14 @@ function PNodeView({ box, pack, fit, pose, idx, spine = null }) {
 }
 
 /** Best-fit font sizes for the laid-out texts (Unity shrinks between minSize and maxSize until the text fits). */
-function bestFit(box, pack, out = new Map()) {
+function bestFit(box, pack, fitBitmapId, out = new Map()) {
   const n = box.node;
+  // Long countdowns keep their own font and anchor. Only shrink the text explicitly
+  // bound by the caller, leaving the surrounding face and all other glyphs at native size.
+  if (fitBitmapId != null && n.id === fitBitmapId && box.w > 0 && box.text && pack.fonts[n.text?.font]) {
+    const { w } = measureText(box.text, n, pack.fonts);
+    if (w > box.w) out.set(n, box.w / w);
+  }
   if (n.text?.bestFit && box.text && !pack.fonts[n.text.font]) {
     const max = num(n.text.maxSize, num(n.text.fontSize, 14));
     const min = Math.max(1, num(n.text.minSize, 1));
@@ -743,7 +752,7 @@ function bestFit(box, pack, out = new Map()) {
     if (box.h > 0) size = Math.max(min, Math.min(size, Math.floor(box.h / 1.15)));
     out.set(n, size);
   }
-  for (const c of box.children) bestFit(c, pack, out);
+  for (const c of box.children) bestFit(c, pack, fitBitmapId, out);
   return out;
 }
 
@@ -847,7 +856,7 @@ export function buildPose(pack, prefab, { status = null, texts = null, active = 
  * One prefab, laid out and drawn. The container is the union of the drawn boxes (a zero-size root is a point), scaled.
  * @param {{ pack: any, prefab: any, texts?: Map<number, string|null>|null, status?: string[]|null,
  *   active?: Map<number, boolean>|null, alpha?: Map<number, number>|null, sliders?: Map<number, number>|null,
- *   scale?: number, className?: string, still?: boolean, label?: string|null, textFor?: ((node: any) => string|null)|null,
+ *   scale?: number, className?: string, still?: boolean, label?: string|null, textFor?: ((node: any) => string|null)|null, fitBitmapId?: number|null,
  *   poses?: { on?: number|null, clip: string, at?: 'start'|'end'|number }[]|null, fills?: Map<number, number>|null,
  *   hide?: string[]|null, play?: { clip: string, on?: number|null, reverse?: boolean, delay?: number, rate?: number }[]|null,
  *   playKey?: string|number|null, auto?: boolean, spine?: any, size?: number[]|null }} props  hide: node names drawn
@@ -862,7 +871,7 @@ export function buildPose(pack, prefab, { status = null, texts = null, active = 
  */
 export function PrefabView({ pack, prefab, texts = null, status = null, active = null, alpha = null, sliders = null,
   scale = 1, className = '', still = false, label = null, textFor = null, poses = null, fills = null, hide = null,
-  play = null, playKey = null, auto = true, spine = null, size = null }) {
+  play = null, playKey = null, auto = true, spine = null, size = null, fitBitmapId = null }) {
   const rootRef = useRef(null);
   const statusKey = (status || []).join('|');
   const posesKey = (poses || []).map((p) => `${p.on}:${p.clip}:${p.at}`).join('|');
@@ -874,8 +883,8 @@ export function PrefabView({ pack, prefab, texts = null, status = null, active =
     const out = layoutPrefab(prefab, opts);
     const own = out.box.w > 0 && out.box.h > 0;
     const frame = own ? { left: out.box.left, top: out.box.top, w: out.box.w, h: out.box.h } : out.bounds;
-    return { ...out, bounds: frame, pose, fit: bestFit(out.box, pack) };
-  }, [pack, prefab, texts, statusKey, posesKey, active, alpha, sliders, textFor, fills, (hide || []).join('|'), sizeKey]);
+    return { ...out, bounds: frame, pose, fit: bestFit(out.box, pack, fitBitmapId) };
+  }, [pack, prefab, texts, statusKey, posesKey, active, alpha, sliders, textFor, fills, (hide || []).join('|'), sizeKey, fitBitmapId]);
   const laidRef = useRef(null);
   laidRef.current = laid;
   const prevStatus = useRef(/** @type {string[]|null} */ (null));

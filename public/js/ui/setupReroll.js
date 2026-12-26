@@ -5,7 +5,7 @@ import { actions } from './gameActions.js';
 import { useStore } from '../store.js';
 import { t } from '../../../shared/i18n.js';
 
-export function SetupReroll({ pub }) {
+export function SetupReroll({ pub, leading = null }) {
   const myId = useStore((s) => s.me.playerId);
   const online = useStore((s) => s.connection.status === 'online');
   const [busy, setBusy] = useState(false);
@@ -24,8 +24,9 @@ export function SetupReroll({ pub }) {
   };
   // Any seated player may open or cancel the vote; without a seat (a spectator) there is nothing to reroll, while a
   // running vote stays read-only for them.
-  if (!vote && !me) return null;
+  if (!vote && !me) return leading;
   return html`<section class="brief-reroll" aria-label=${t('重刷本局')} aria-live="polite">
+    ${leading}
     <div class="brief-reroll__text">
       <strong>${vote ? t('重刷本局投票：{agreed}/{total}', { agreed: vote.agreed.length, total: vote.voters.length }) : t('重刷本局')}</strong>
       <span>${vote ? t('全员同意后重新随机战场、领袖、特训敌人和禁用；确认倒计时已暂停。') : t('保留房间和个人配置，重新随机全部开局信息。')}</span>
