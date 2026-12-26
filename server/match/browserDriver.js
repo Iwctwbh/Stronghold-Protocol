@@ -29,7 +29,9 @@ function observation(m, window, feedback, battle) {
   if (pub.hiddenRound != null && pub.round >= pub.hiddenRound && pub.hiddenBossId) state.hiddenBossId = pub.hiddenBossId;
   if (Array.isArray(pub.offers)) state.offers = pub.offers.map(offer => ({ ...offer, seats: offer.seats.filter(s => s.playerId === bot.playerId) }));
   const context = { kind, window: id, match: m.roomCode + ':' + (m.opts.matchNo ?? 1), gameVersion: m.gd.config.version?.id ?? DEFAULT_VERSION, actions: verbs[kind],
-    budgetMs: Math.max(0, until - m.sched.now()), remaining, forecastEnabled: m.opts.botForecast !== false, operationIntervalMs: 0 };
+    // Infinity would become null on the wire. Older strategies expect a numeric budget.
+    ...(until === Infinity ? { untimed: true, budgetMs: 0x7fffffff } : { budgetMs: Math.max(0, until - m.sched.now()) }),
+    remaining, forecastEnabled: m.opts.botForecast !== false, operationIntervalMs: 0 };
   if (kind === 'band') context.bands = m.gd.bandIds().filter(band => !m.bandTaken(band, bot.playerId));
   if (kind === 'recruit') own.diyBanned = m._diyBannedSlots(bot);
   if (kind === 'prep' || kind === 'card') {
@@ -78,16 +80,27 @@ export class BrowserBotDriver {
     if (!bot.isBot || !bot.alive || !assignment || this.unavailable.has(assignment.playerId)
         || !verbs[decision.kind] || m.ended || m.disposed) return false;
     const old = this.windows.get(bot.seat);
-    if (old && old.decision.valid()) return true;
-    if (old) this.finish(old);
+    if (old && old.decision.valid()) {
+      // Concurrent plugin offers have distinct sequence keys. A nonblocking
+      // one can also overlap the only scheduled card/prep turn of the phase.
+      if (decision.kind === 'offer' && old.decision.kind !== 'offer') return false;
+      if (old.decision.kind === 'offer' && decision.key !== old.decision.key) {
+        (old.pending ??= new Map()).set(decision.key ?? decision.kind, decision);
+      }
+      return true;
+    }
+    // An unanswered request is still executing. Stop that Worker before the
+    // next window so a late error cannot hand the new decision back to the host.
+    if (old) this.finish(old, old.request ? 'superseded' : undefined);
     const now = m.sched.now();
     const deadline = decision.deadline || m.deadline;
     const phaseLeft = deadline > 0 ? Math.max(0, deadline - now) : Infinity;
-    const budget = Math.min(decision.kind === 'prep' ? 60000 : 5000, phaseLeft);
+    // Prep shares the room's deadline, including the single-human untimed case.
+    const budget = decision.kind === 'prep' ? phaseLeft : Math.min(5000, phaseLeft);
     if (budget < 1) return false;
     const window = { ...assignment, bot, decision, id: randomUUID(), until: now + budget, remaining: 64 };
     this.windows.set(bot.seat, window);
-    this.armTimeout(window);
+    if (Number.isFinite(window.until)) this.armTimeout(window);
     this.send(window);
     return true;
   }
@@ -126,6 +139,7 @@ export class BrowserBotDriver {
 
   send(window, feedback) {
     window.request = randomUUID();
+    window.feedback = feedback;
     const { playerId, seat, id, bundle } = window;
     this.match.sendTo(playerId, { t: 'm.aiDecision', seat, window: id, build: bundle.build,
       observation: observation(this.match, window, feedback, this.results.get(seat)) });
@@ -194,6 +208,19 @@ export class BrowserBotDriver {
       window.decision.fallback();
     }
     if (!m.ended && !m.disposed) window.decision.settled?.();
+    if (window.pending && !m.ended && !m.disposed) m.later(0, () => {
+      for (const next of window.pending.values()) {
+        if (m.ended || m.disposed || !window.bot.isBot) return;
+        if (next.valid() && !this.start(window.bot, next)) next.fallback();
+      }
+    });
+  }
+
+  releaseSeat(seat) {
+    const window = this.windows.get(seat);
+    if (window) this.finish(window, 'handover');
+    this.bySeat.delete(seat);
+    this.results.delete(seat);
   }
 
   disconnect(playerId) {
@@ -201,7 +228,19 @@ export class BrowserBotDriver {
     for (const window of this.windows.values()) if (window.playerId === playerId) this.finish(window, 'disconnect');
   }
 
-  reconnect(playerId) { this.unavailable.delete(playerId); }
+  reconnect(playerId, resumed = false) {
+    this.unavailable.delete(playerId);
+    if (!resumed) return;
+    // A replacement socket can bypass onDisconnect. Reissue only unanswered
+    // decisions to that session. Keep the same deadline and remaining turns.
+    const m = this.match;
+    for (const window of this.windows.values()) {
+      if (window.playerId !== playerId || !window.request) continue;
+      if (m.ended || m.disposed || !window.decision.valid()) this.finish(window);
+      else if (m.sched.now() >= window.until) this.finish(window, 'timeout');
+      else this.send(window, window.feedback);
+    }
+  }
 
   observe(ps, hook, event) {
     const r = event?.result;

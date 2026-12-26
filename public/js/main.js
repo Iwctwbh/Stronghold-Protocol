@@ -476,7 +476,7 @@ async function boot() {
   installLobbyPlugins({ net, toast });
   // the loadout / 干员持有 / 自选 settings by operator, shown for the data on screen (DESIGN §35.23; a v1 store migrates)
   installSettingsViews();
-  attachBrowserBots(net);
+  attachBrowserBots(net, store);
   installLoadoutSync({ net });
   installOwnershipSync({ net });
   installDiySync({ net });

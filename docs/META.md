@@ -1478,7 +1478,9 @@ prep after the official income/shop draw and 机变 draft. No offers means the o
 no state. Hidden-round `g.test round` LP initialization follows the actual round-start continuation, including a
 blocking `battleCheck` window. Failed grants leave the seat unpicked; auto/bot fallback tries available slots in order
 and skips when none grants [ASSUMED]. Native `g.offer`/`g.offerRefresh` use plugin id, local window id, sequence and slot; `m.public.offers` is a
-reconnectable, spectator-readable snapshot. Bots resolve immediately. Sources, bounds and [ASSUMED] defaults are
+reconnectable, spectator-readable snapshot. Built-in bots resolve immediately. A delegated seat processes concurrent
+offers in sequence, then receives the still-valid card or prep turn. A plugin grant that exhausts the draft ends it
+after the grant is recorded, even on an untimed turn. A delayed bot pick rechecks stock. Sources, bounds and [ASSUMED] defaults are
 [PLUGINS §10b](PLUGINS.md#10b-offers--interaction-windows); test journals carry declarations and intents.
 
 ### Optional adaptive AI search
@@ -1524,6 +1526,7 @@ the original item. See [the match rule and footage](design/match.md#stainless-up
 ## Client AI and operation journals
 
 The [client AI interface](CLIENT-AI.md) covers browser packages and action windows. The [observation and journal reference](CLIENT-AI-HANDOFF.md) covers the two-controller ready gate, export and server archive.
+A delegated AI uses the room preparation deadline. When the room allows unlimited preparation, both the server and the Worker wait without an independent timeout. The 64-action limit and the five-second limit on other AI decisions still apply.
 Delegated seats receive their active bounty cards and latest settled battle summary. The browser keeps a history of the summaries it received for that seat. Enemy previews identify the gate; the public wave templates describe possible routes.
 
 临时盟约层数结算（维护者 2026-11-18 确认）：休整期结束到下一次进入休整期共用一个临时池。

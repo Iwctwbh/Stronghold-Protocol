@@ -77,11 +77,17 @@ export class MatchSpDraft {
       if (this.phase !== PHASE.SP_DRAFT || token !== this._turnToken || !this.sp) return;
       const ps = this.players.get(this.spTurn());
       if (!ps || !ps.botControlled) return;
-      const avail = this.sp.cards.filter(c => this.spCardAvailable(c)).map(c => c.idx);
-      if (!avail.length) return;
-      const fallback = () => this._applyCard(ps, this.botFor(ps).pickCard(this, ps, this.sp.cards, avail));
-      if (this.delegateBotTurn(ps, { kind: 'card',
-        valid: () => this.phase === PHASE.SP_DRAFT && token === this._turnToken,
+      const draft = this.sp;
+      const valid = () => this.sp === draft && this.phase === PHASE.SP_DRAFT && token === this._turnToken;
+      if (!draft.cards.some(c => this.spCardAvailable(c))) { this.finishSpDraft(); return; }
+      const fallback = () => {
+        if (!valid()) return;
+        // A concurrent plugin reward may have used the last copy in stock.
+        const avail = draft.cards.filter(c => this.spCardAvailable(c)).map(c => c.idx);
+        if (!avail.length) { this.finishSpDraft(); return; }
+        this._applyCard(ps, this.botFor(ps).pickCard(this, ps, draft.cards, avail));
+      };
+      if (this.delegateBotTurn(ps, { kind: 'card', valid,
         complete: () => this.sp?.picks[ps.playerId] != null, fallback })) return;
       fallback();
     });
@@ -120,8 +126,19 @@ export class MatchSpDraft {
       ...(card.enemyKey && { enemyKey: card.enemyKey, count: card.count ?? 1 }) }, 'system');
   }
 
+  checkDraftStock() {
+    const draft = this.sp;
+    if (!draft || draft.cards.some(c => this.spCardAvailable(c))) return;
+    // Finish outside the offer transaction, after the grant has been recorded.
+    // An untimed human turn has no scheduled callback to notice an empty draft.
+    this.later(0, () => {
+      if (this.sp === draft && !draft.cards.some(c => this.spCardAvailable(c))) this.finishSpDraft();
+    });
+  }
+
   finishSpDraft() {
-    if (this.phase !== PHASE.SP_DRAFT) return;
+    if (this.phase !== PHASE.SP_DRAFT || !this.sp) return;
+    this.setDeadline(0);
     this.cancel(this._turnTimer);
     this._turnTimer = null;
     this.beforePrepOffers();

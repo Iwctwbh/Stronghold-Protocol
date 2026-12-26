@@ -60,7 +60,7 @@ export async function readBrowserBot(files, gameVersion) {
 
 export const hasBrowserBot = build => folder.has(build);
 
-export function attachBrowserBots(net) {
+export function attachBrowserBots(net, store) {
   const slots = new Map();
   const histories = new Map();
   let matchId;
@@ -71,13 +71,42 @@ export function attachBrowserBots(net) {
     current.worker.terminate();
     slots.delete(seat);
   };
-  function reply(seat, id, action, placement, failure) {
-    void net.request('g.aiAction', { seat, id, action, ...(placement && { placement }),
-      ...(failure && { failure: String(failure).slice(0, 160) }) }).catch(() => {});
+  // Four seats share one connection. A rate rejection can happen before
+  // the server sees the action, leaving untimed prep waiting indefinitely.
+  const replies = new Map();
+  function cancelReply(seat) {
+    clearTimeout(replies.get(seat)?.timer);
+    replies.delete(seat);
+  }
+  function reply(seat, window, id, action, placement, failure) {
+    cancelReply(seat);
+    const pending = { window, delay: 125, timer: null };
+    replies.set(seat, pending);
+    const send = async message => {
+      if (replies.get(seat) !== pending) return;
+      try {
+        await net.request('g.aiAction', message);
+      } catch (error) {
+        if (replies.get(seat) !== pending) return;
+        if (error.code === 'RATE' || error.code === 'TIMEOUT') {
+          // Reuse the same one-shot ID. Never repeat the strategy's decision.
+          pending.timer = setTimeout(() => { void send(message); }, pending.delay);
+          pending.delay = Math.min(2000, pending.delay * 2);
+          return;
+        }
+        if (error.code === 'BAD_MSG' && message.action !== null) {
+          return send({ seat, id, action: null, failure: 'invalid-action' });
+        }
+      }
+      if (replies.get(seat) === pending) cancelReply(seat);
+    };
+    void send({ seat, id, action, ...(placement && { placement }),
+      ...(failure && { failure: String(failure).slice(0, 160) }) });
   }
   function queue(current) {
     if (!current.ready) return;
-    current.worker.postMessage({ observation: current.observation });
+    try { current.worker.postMessage({ observation: current.observation }); }
+    catch { current.worker.onerror(); }
   }
   function rememberBattle(seat, battle) {
     const history = histories.get(seat) ?? new Map();
@@ -90,19 +119,28 @@ export function attachBrowserBots(net) {
   }
   net.on('m.aiDecision', ({ seat, window, build, observation: incoming }) => {
     // The page retains only what this seat already received. Keep the history across Worker restarts.
+    cancelReply(seat);
     const { battleHistory: _serverHistory, ...observation } = incoming;
     void _serverHistory;
     if (matchId !== observation.context.match) {
-      histories.clear();
+      stopAll();
       matchId = observation.context.match;
     }
     const history = rememberBattle(seat, observation.battle);
     const sources = folder.get(build);
-    if (!sources) { reply(seat, observation.id, null); return; }
+    if (!sources) { stop(seat); reply(seat, window, observation.id, null); return; }
     let current = slots.get(seat);
-    if (!current || current.build !== build || current.match !== observation.context.match) {
+    // A resync can replace an in-flight ID without spending an action. The
+    // old Worker might still report an error with no ID. Isolate its callbacks.
+    const reissued = current?.window === window && Number.isInteger(observation.context.remaining)
+      && current?.observation?.context.remaining === observation.context.remaining
+      && current.observation.id !== observation.id;
+    if (!current || reissued || current.build !== build || current.match !== observation.context.match) {
       stop(seat);
-      current = { worker: worker(), build, match: observation.context.match, ready: false, seat };
+      let instance;
+      try { instance = worker(); }
+      catch { reply(seat, window, observation.id, null, undefined, 'worker-error'); return; }
+      current = { worker: instance, build, match: observation.context.match, ready: false, seat };
       slots.set(seat, current);
       const local = current;
       local.worker.onmessage = ({ data }) => {
@@ -110,34 +148,56 @@ export function attachBrowserBots(net) {
         if (data.ready) { local.ready = true; queue(local); return; }
         if (!data.error && data.id !== local.observation.id) return;
         clearTimeout(local.timer);
-        reply(seat, local.observation.id, data.error ? null : data.action, data.error ? undefined : data.placement,
+        reply(seat, local.window, local.observation.id, data.error ? null : data.action, data.error ? undefined : data.placement,
           data.error ? data.message : undefined);
         if (data.error) stop(seat);
       };
-      local.worker.onerror = () => { reply(seat, local.observation.id, null, undefined, 'worker-error'); stop(seat); };
-      local.worker.postMessage(sources);
+      local.worker.onerror = () => {
+        if (slots.get(seat) !== local) return;
+        reply(seat, local.window, local.observation.id, null, undefined, 'worker-error');
+        stop(seat);
+      };
+      try { local.worker.postMessage(sources); }
+      catch { stop(seat); reply(seat, window, observation.id, null, undefined, 'worker-error'); return; }
     }
     current.observation = current.window !== window && history.size
       ? { ...observation, battleHistory: [...history.values()] } : observation;
     current.window = window;
     clearTimeout(current.timer);
-    current.timer = setTimeout(() => {
-      reply(seat, observation.id, null, undefined, 'worker-timeout');
+    const { budgetMs, untimed } = observation.context;
+    current.timer = untimed ? null : setTimeout(() => {
+      reply(seat, window, observation.id, null, undefined, 'worker-timeout');
       stop(seat);
-    }, Math.max(1, Math.min(60000, observation.context.budgetMs)));
+    }, Math.max(1, Math.min(0x7fffffff, budgetMs)));
     queue(current);
   });
   net.on('m.aiDecisionEnd', ({ seat, window, reason }) => {
+    if (replies.get(seat)?.window === window) cancelReply(seat);
     const current = slots.get(seat);
     if (current?.window !== window) return;
     clearTimeout(current.timer);
     if (reason && reason !== 'yield') stop(seat);
   });
-  const stopAll = () => {
+  const stopWork = () => {
+    for (const seat of replies.keys()) cancelReply(seat);
     for (const seat of slots.keys()) stop(seat);
+  };
+  const stopAll = () => {
+    stopWork();
     histories.clear();
     matchId = undefined;
   };
+  // Leaving clears room membership before the driver can send a final
+  // m.aiDecisionEnd. Taking over an AI can change identity in the same room.
+  store?.subscribe((next, prev) => {
+    const changedPlayer = prev.me?.playerId != null && prev.me.playerId !== next.me?.playerId;
+    const leftMatch = prev.room && (!next.room || prev.room.code !== next.room.code || (prev.room.inMatch && !next.room.inMatch));
+    if (changedPlayer || leftMatch) stopAll();
+  });
+  net.on('status', ({ status }) => {
+    if (status === 'closed') stopAll();
+    else if (status === 'connecting' || status === 'reconnecting') stopWork();
+  });
   net.on('m.result', stopAll);
   net.on('room.closed', stopAll);
 }

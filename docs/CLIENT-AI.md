@@ -28,8 +28,9 @@
 `observation.v` 为 `sp-aibot/1`，另含 `id`、`strategy`、`context`、`public` 和 `own`。同一窗口的后续观察可带 `feedback: { ok: true }` 或 `{ error }`。
 
 - `context` 包含 `kind`、`window`、`match`、`gameVersion`、`actions`、`budgetMs`、`remaining`、`forecastEnabled`、`operationIntervalMs`。策略草拟窗口还给出当前可选的 `bands`。`operationIntervalMs` 为兼容字段，当前固定为 `0`。
-- 每个窗口最多接受 64 次动作尝试。每回合整备窗口最多 60 秒，其他窗口最多 5 秒；存在阶段截止时取其中较短者，不再额外截半。连续动作立即回传，不再按展示间隔等待。`remaining` 是次数上限，实际还受 `budgetMs` 和阶段截止约束。
-- 64 次提交之间没有人工等待。策略计算、消息往返和阶段截止仍影响实际可提交次数。
+- 整备窗口与房间共用截止时间。服务器和浏览器 Worker 都不再单独限制 60 秒。限时整备时，`budgetMs` 是收到该次请求前服务端算出的剩余毫秒数。每次行动扣减同一份预算。无时限整备时 `untimed: true`，服务端和 Worker 都不启动超时计时器。为兼容旧包，`budgetMs` 此时仍传数值 `2147483647`。请优先判断 `untimed`。
+- 其他决策窗口仍最多 5 秒，房间截止更早时按房间截止。导入时的 8 秒校验上限单独计算。每个窗口最多尝试 64 次动作，见 `remaining`。操作之间没有人工等待。
+- 浏览器遇到请求限流或应答超时时，使用同一动作编号退避重发。服务器只接受一次。新连接替换旧连接时，服务端为尚未回答的请求换发编号，保留上次反馈、截止时间和剩余次数。普通状态同步不会打断决策。真正断线、策略报错或主动交回时仍由服务器接手。
 - `public` 提供公开回合、战场、BAN 位、己方成员、当前草拟和已公开的首领信息。`own` 提供该席位的资金、商店、棋盘、候补、奖励、盟约、技能和敌人预览等已有视图。整备或选卡窗口可读部署格与队友侦察信息。各窗口的字段按游戏状态出现，调用方需要判断缺省值。
 - `own.activeBounties` 是整备或选卡窗口里本席效果栏的已选悬赏，条目含 `id`、`roundsLeft` 和与悬赏选择相同结构的 `card`。`roundsLeft: null` 表示之后每场都生效。
 - 服务器只发送本席最近一次已结算的战报摘要 `battle`。浏览器按席位缓存已经收到的摘要，每回合保留最新一份，最多 64 个回合。它在每个窗口的首份观察里向 Worker 提供本地 `battleHistory`，Worker 重建后仍可恢复。刷新页面、房间关闭、对局结算或切换新对局时清空缓存。
@@ -47,6 +48,8 @@
 | `prep` | `g.buy`、`g.sell`、`g.move`、`g.refresh`、`g.freeze`、`g.levelUp`、`g.equip`、`g.unequip`、`g.art`、`g.destroy`、`g.reward`、`g.choice`、`g.command`、`g.commandChoice`、`g.ready`（仅 `true`） |
 
 动作载荷与[协议校验表](../shared/protocol.js)一致，直接返回含 `t` 的对象，不带 `rid`。例如冻结是 `{ t: 'g.freeze' }`；刷新成功后下次观察的 `own.shop` 为刷新后的内容。动作被拒仍需处理服务器返回的 `feedback.error`。
+
+多个插件同时发放奖励 `offer` 时，同席按窗口顺序逐个处理。非阻塞奖励与机变选卡 `card` 或整备 `prep` 重叠时，服务端在奖励提交、交回或超时后重新检查席位和阶段，再发出仍有效的请求。奖励若耗尽所有可选牌的库存，选卡阶段自动结束。房间倒计时照常进行。
 
 ### 开局为普通干员选技能
 

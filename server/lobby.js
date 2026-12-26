@@ -2529,27 +2529,27 @@ export class Lobby {
     } else {
       this.clearResync(pid);
     }
-    this.runResync(session);
+    this.runResync(session, !coalesce);
   }
 
-  /** @param {import('./net.js').Session} session */
-  runResync(session) {
+  /** @param {import('./net.js').Session} session @param {boolean} [resumed] A fresh socket resumed the session. */
+  runResync(session, resumed = false) {
     if (!session.connected || this.registry.byId(session.playerId) !== session) return;
     const room = this.roomOf(session);
     if (!room) return;
     // in order with the room's messages when its match runs in a match host (header "Gameplay plugins")
-    if (this.queuedRoom(session)) { this.queueEvent(room, () => this.resyncNow(session)); return; }
-    this.resyncNow(session);
+    if (this.queuedRoom(session)) { this.queueEvent(room, () => this.resyncNow(session, resumed)); return; }
+    this.resyncNow(session, resumed);
   }
 
   /** runResync, now. @param {import('./net.js').Session} session */
-  resyncNow(session) {
+  resyncNow(session, resumed = false) {
     if (!session.connected || this.registry.byId(session.playerId) !== session) return;
     const room = this.roomOf(session);
     if (!room) return;
     session.resyncAt = this.now();
     if (room.match) {
-      this.callMatch(room, room.spectatorOf(session.playerId) ? 'addSpectator' : 'onReconnect', session.playerId);
+      this.callMatch(room, room.spectatorOf(session.playerId) ? 'addSpectator' : 'onReconnect', session.playerId, resumed);
       return;
     }
     const frames = this.replayFor(room, session.playerId);

@@ -30,7 +30,8 @@ LOBBY(room) → INFO_CHECK (co-op 25 s; solo and any single-human match untimed 
      PREP          (onPrepStart: the strategies' 「进入休整期时」 grants — 老鲤, 松桐, 杜宾, 娜仁图亚, the preparation_start_* keys —
                     and the traits' <进入休整期时> effects (META.md §2.3), after the 机变 draft, GitHub #851, DESIGN §35.24 /
                     §35.53; co-op: timer from config, ends when all alive humans+bots ready;
-                    solo / single human: untimed, ends on ready)
+                    a living delegated AI seat uses the player preparation multiplier even in an AI-only room.
+                    Browser AI uses the same deadline as the room. Solo / single human: untimed, ends on ready)
      PREP_END      (<休整期结束时> effects; unfrozen shop cleared; Ready is blocked while a personal choice or (Covenant) temp overflow is pending —
                     规程 readies with overflow after a confirmation (§37.356); at the deadline personal choices are auto-picked first, then
                     the temp pieces due at this prep are resolved — on every seat before the <休整期结束时> effects (chess sold back, items destroyed, summon stacks removed — they come back at the next round start, §20.1) — pieces that arrived

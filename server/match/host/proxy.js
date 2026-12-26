@@ -140,7 +140,7 @@ export class MatchProxy {
   requestSetupReroll(playerId, revision) { return this._request('requestSetupReroll', [playerId, revision]); }
   cancelSetupReroll(playerId, voteId) { return this._request('cancelSetupReroll', [playerId, voteId]); }
   onDisconnect(playerId) { this._notify('onDisconnect', [playerId]); }
-  onReconnect(playerId) { this._notify('onReconnect', [playerId]); }
+  onReconnect(playerId, resumed = false) { this._notify('onReconnect', [playerId, resumed]); }
   onLeave(playerId) {
     if (this.opts.publishJournal) void this._request('onLeave', [playerId]);
     else this._notify('onLeave', [playerId]);
@@ -154,7 +154,7 @@ export class MatchProxy {
     this.opts.hostId = typeof playerId === 'string' ? playerId : null;
     this._notify('setHost', [playerId]);
   }
-  addSpectator(playerId) { this._notify('addSpectator', [playerId]); }
+  addSpectator(playerId, resumed = false) { this._notify('addSpectator', [playerId, resumed]); }
   removeSpectator(playerId) { this._notify('removeSpectator', [playerId]); }
   /** The match's diagnostics in the worker (tests). @returns {Promise<any>} */
   diag() { return this.disposed ? Promise.resolve(null) : this._request('diag', [], true); }

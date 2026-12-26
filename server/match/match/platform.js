@@ -108,6 +108,7 @@ export class MatchPlatform {
     ps._botPrepToken = (ps._botPrepToken || 0) + 1;
     this.cancelSeatRehearsal(botId);
     Object.assign(ps, { isBot: false, autoplay: false, connected: true, ready: false, name });
+    this.browserBots?.releaseSeat(ps.seat);
     this.loneHuman = this.order.filter((p) => !p.isBot && !p.left).length === 1;
     ps.aiTakeoverRound = this.round;
     this.markPublic();
@@ -228,14 +229,14 @@ export class MatchPlatform {
     });
   }
 
-  onReconnect(playerId) {
-    this.browserBots?.reconnect(playerId);
+  onReconnect(playerId, resumed = false) {
     const ps = this.players.get(playerId);
     if (!ps || ps.isBot || ps.left || this.disposed) return;
     this.guard(() => {
       const was = ps.connected;
       ps.connected = true;
       this._resync(ps);
+      this.browserBots?.reconnect(playerId, resumed);
       if (!was) this.markPublic();
     });
   }

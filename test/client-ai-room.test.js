@@ -9,6 +9,7 @@ import { PHASE } from '../shared/constants.js';
 import { BrowserBotDriver } from '../server/match/browserDriver.js';
 import { MatchJournal } from '../server/match/matchJournal.js';
 import { VirtualScheduler } from '../server/match/scheduler.js';
+import { makeMatch } from './match/harness.js';
 import { deriveSeed } from '../server/sim/rng.js';
 import { attachBrowserBots, readBrowserBot } from '../public/js/browserBots.js';
 
@@ -81,7 +82,8 @@ test('shared journals protect balances and shops of manual, autoplay and departe
 });
 
 test('four AI allow ordinary joins as spectators and wait for both round controllers', { timeout: 35000 }, async t => {
-  const server = await startServer({ port: 0, host: '127.0.0.1', quiet: true });
+  // The journal assertions exercise a purchase from a specific twice-refreshed shop.
+  const server = await startServer({ port: 0, host: '127.0.0.1', quiet: true, seedFn: () => 42 });
   t.after(() => server.close());
   const connect = async name => {
     const socket = await TestClient.connect('ws://127.0.0.1:' + server.port + '/ws');
@@ -92,7 +94,8 @@ test('four AI allow ordinary joins as spectators and wait for both round control
     const reply = await socket.request({ t: type, ...payload });
     assert.equal(reply.t, 'ok', JSON.stringify(reply));
   };
-  const { socket: host, who } = await connect('host');
+  const { socket, who } = await connect('host');
+  let host = socket;
   await send(host, 'room.create', { mode: 'coop', difficulty: 'NORMAL' });
   const { code } = await host.waitFor('room.state');
   await send(host, 'room.spectate', { code });
@@ -128,6 +131,7 @@ test('four AI allow ordinary joins as spectators and wait for both round control
   })[0];
   assert.ok(alternate);
   let skillAttempts = 0;
+  let resumedRequest;
   let triedLateSkill = false;
   let prepActed = false;
   let refreshes = 0;
@@ -153,7 +157,23 @@ test('four AI allow ordinary joins as spectators and wait for both round control
     }
     if (observation.context.kind === 'prep') {
       assert.equal(observation.own.loadout?.[alternate.id]?.skill, alternate.skill);
+      if (!resumedRequest) {
+        // Replace a live socket without a disconnect event. Only this operation,
+        // not state.resync on the existing connection, may rotate a pending ID.
+        resumedRequest = observation;
+        host = await TestClient.connect('ws://127.0.0.1:' + server.port + '/ws');
+        t.after(() => host.close());
+        assert.equal((await host.hello('host', who.token)).resumed, true);
+        continue;
+      }
       if (!triedLateSkill) {
+        assert.notEqual(observation.id, resumedRequest.id);
+        assert.equal(observation.context.window, resumedRequest.context.window);
+        assert.equal(observation.context.remaining, resumedRequest.context.remaining);
+        assert.ok(observation.context.budgetMs <= resumedRequest.context.budgetMs);
+        const expired = await host.request({ t: 'g.aiAction', seat, id: resumedRequest.id, action: null });
+        assert.equal(expired.code, 'BAD_TARGET');
+        await send(host, 'state.resync');
         triedLateSkill = true;
         await send(host, 'g.aiAction', { seat, id: observation.id, action: { t: 'g.aiLoadout', entries: {} } });
         continue;
@@ -279,6 +299,96 @@ test('a human-only match can export its own accepted actions during play and at 
 });
 
 
+test('delegated prep shares the scaled room deadline even without a human on the board', () => {
+  for (const [humans, scale, delegated] of [[0, 100, true], [2, 1000, true], [0, 100, false], [0, 1, true]]) {
+    const h = makeMatch({ bots: 4 - humans, humans, spectators: ['viewer'], fake: true, seed: 42 });
+    const { m, sched } = h;
+    try {
+      h.start();
+      assert.ok(h.drive(() => m.phase === PHASE.ROUND_START));
+      m.playerDecisionTimeScale = scale;
+      const bot = m.order.find(p => p.isBot);
+      if (delegated) {
+        m.browserBots = new BrowserBotDriver(m, [{ seat: bot.seat, playerId: 'viewer', bundle: { id: 'test' } }]);
+      }
+      h.toPrep();
+      assert.equal(m.deadline - sched.now(), m.gd.prepTime(1) * 1000 * (delegated ? scale : 1));
+      if (!humans) assert.equal(m.decisionSeconds(20), 20, 'separate plugin offers retain their base time');
+      if (!delegated) continue;
+      assert.ok(h.run(() => h.lastTo('viewer', 'm.aiDecision')));
+      const { observation } = h.lastTo('viewer', 'm.aiDecision');
+      assert.equal(observation.context.budgetMs, m.deadline - sched.now());
+      assert.equal(observation.context.untimed, undefined);
+      if (scale > 1) {
+        sched.advance(125000);
+        assert.ok(m.browserBots.windows.has(bot.seat));
+        const reply = m.handle('viewer', { t: 'g.aiAction', id: observation.id, seat: bot.seat, action: { t: 'g.freeze' } });
+        assert.equal(reply.ok, true);
+        assert.equal(h.lastTo('viewer', 'm.aiDecision').observation.context.budgetMs, m.deadline - sched.now());
+      }
+      assert.deepEqual(h.logs.error, []);
+    } finally { m.dispose(); }
+  }
+});
+
+test('untimed prep has a JSON-safe budget and no timer, and releasing a seat cancels its request', () => {
+  const h = makeMatch({ humans: 1, bots: 1, spectators: ['viewer'], fake: true, seed: 42 });
+  const { m, sched } = h;
+  try {
+    h.start();
+    assert.ok(h.drive(() => m.phase === PHASE.ROUND_START));
+    const bot = m.order.find(p => p.isBot);
+    m.browserBots = new BrowserBotDriver(m, [{ seat: bot.seat, playerId: 'viewer', bundle: { id: 'test' } }]);
+    h.toPrep();
+    assert.equal(m.deadline, 0);
+    assert.ok(h.run(() => h.lastTo('viewer', 'm.aiDecision')));
+    const { observation } = h.lastTo('viewer', 'm.aiDecision');
+    assert.equal(observation.context.untimed, true);
+    assert.equal(observation.context.budgetMs, 0x7fffffff);
+    assert.equal(m.browserBots.windows.get(bot.seat).timer, undefined);
+    sched.advance(600000);
+    assert.equal(h.lastTo('viewer', 'm.aiDecisionEnd'), null);
+    assert.equal(m.acceptAiHandover(bot.playerId, 'new player').ok, true);
+    assert.equal(h.lastTo('viewer', 'm.aiDecisionEnd').reason, 'handover');
+    assert.equal(m.browserBots.bySeat.has(bot.seat), false);
+    assert.equal(m.browserBots.windows.size, 0);
+    assert.equal(m.browserBots.receive('viewer', { seat: bot.seat, id: observation.id, action: null }).error, 'BAD_TARGET');
+    assert.deepEqual(h.logs.error, []);
+  } finally { m.dispose(); }
+});
+
+test('a fresh player socket recovers an untimed AI turn, resync leaves it alone, disconnect falls back', () => {
+  const h = makeMatch({ humans: 1, bots: 1, fake: true, seed: 42 });
+  const { m, sched } = h;
+  try {
+    h.start();
+    assert.ok(h.drive(() => m.phase === PHASE.ROUND_START));
+    const bot = m.order.find(p => p.isBot);
+    const { playerId } = m.order.find(p => !p.isBot);
+    m.browserBots = new BrowserBotDriver(m, [{ seat: bot.seat, playerId, bundle: { id: 'test' } }]);
+    h.toPrep();
+    assert.ok(h.run(() => h.lastTo(playerId, 'm.aiDecision')));
+    const latest = () => h.lastTo(playerId, 'm.aiDecision').observation;
+    const submit = id => m.browserBots.receive(playerId, { seat: bot.seat, id, action: { t: 'g.ready', ready: false } });
+    assert.ok(submit(latest().id).ok);
+    const pending = latest();
+    assert.equal(pending.feedback.error, 'BAD_MSG');
+    m.onReconnect(playerId);
+    assert.equal(latest().id, pending.id);
+    sched.advance(600000);
+    m.onReconnect(playerId, true);
+    assert.notEqual(latest().id, pending.id);
+    assert.deepEqual(latest().context, pending.context);
+    assert.deepEqual(latest().feedback, pending.feedback);
+    assert.equal(submit(pending.id).error, 'BAD_TARGET');
+    m.onDisconnect(playerId);
+    assert.equal(m.browserBots.windows.size, 0);
+    assert.equal(h.lastTo(playerId, 'm.aiDecisionEnd').reason, 'disconnect');
+    assert.ok(h.run(() => bot.ready));
+    assert.deepEqual(h.logs.error, []);
+  } finally { m.dispose(); }
+});
+
 test('AI decisions continue immediately without an operation interval', () => {
   const sched = new VirtualScheduler();
   const card = { effectId: 'bounty_test', enemyKey: 'enemy_test', coin: 5, count: 1, payout: 'kill' };
@@ -309,7 +419,9 @@ test('AI decisions continue immediately without an operation interval', () => {
   const first = frames.at(-1);
   assert.equal(first.t, 'm.aiDecision');
   assert.equal(first.observation.context.operationIntervalMs, 0);
-  assert.equal(first.observation.context.budgetMs, 60000);
+  assert.equal(first.observation.context.budgetMs, 130000);
+  sched.advance(98000);
+  assert.equal(frames.length, 1, 'a slow boss forecast may take more than a minute');
   assert.equal(first.observation.own.activeBounties[0].card.coin, 5);
   assert.equal(first.observation.battle.killed, 8);
   assert.deepEqual(first.observation.battle.leaked, [{ enemyKey: 'known' }]);
@@ -317,12 +429,176 @@ test('AI decisions continue immediately without an operation interval', () => {
   assert.deepEqual(driver.receive(operator, { seat: 0, id: first.observation.id, action: { t: 'g.freeze' } }), { ok: true });
   assert.equal(frames.length, 2, 'the next request is sent synchronously');
   assert.equal(frames.at(-1).observation.context.remaining, 63);
+  assert.equal(frames.at(-1).observation.context.budgetMs, 32000, 'the next action shares the same deadline');
 
   const second = frames.at(-1);
   assert.deepEqual(driver.receive(operator, { seat: 0, id: second.observation.id, action: { t: 'g.ready', ready: true } }), { ok: true });
   assert.deepEqual(handled, ['g.freeze', 'g.ready']);
   assert.deepEqual(fallbacks, []);
   assert.equal(frames.at(-1).t, 'm.aiDecisionEnd');
+
+  for (const [kind, available, budget] of [['prep', 7800, 7800], ['briefing', 150000, 5000], ['briefing', 1700, 1700]]) {
+    match.deadline = sched.now() + available;
+    assert.ok(driver.start(bot, { kind, valid: () => true, complete: () => false, fallback: () => {} }));
+    assert.equal(frames.at(-1).observation.context.budgetMs, budget);
+    sched.advance(budget - 1);
+    assert.equal(frames.at(-1).t, 'm.aiDecision');
+    sched.advance(1);
+    assert.equal(frames.at(-1).reason, 'timeout');
+    assert.equal(driver.windows.size, 0);
+  }
+  assert.deepEqual(fallbacks, ['timeout', 'timeout', 'timeout']);
+});
+
+test('untimed client responses retry the original one-shot ID only while its request is active', async t => {
+  const timers = new Map(), handlers = new Map(), attempts = [];
+  let broken;
+  const errors = [];
+  let key = 0;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms) => { timers.set(++key, { fn, ms }); return key; });
+  t.mock.method(globalThis, 'clearTimeout', id => { timers.delete(id); });
+  const net = {
+    on: (type, fn) => handlers.set(type, fn),
+    async request(type, message) {
+      assert.equal(type, 'g.aiAction');
+      attempts.push(message);
+      const code = errors.shift();
+      if (code) throw Object.assign(new Error(code), { code });
+    },
+  };
+  const workers = [];
+  const Worker = globalThis.Worker;
+  globalThis.Worker = class {
+    constructor() {
+      if (broken === 'constructor') throw new Error('worker failed');
+      workers.push(this);
+    }
+    postMessage(frame) {
+      if (broken === (frame.sources ? 'setup' : 'decide')) throw new Error('message failed');
+      if (frame.sources) queueMicrotask(() => this.onmessage({ data: { ready: true } }));
+      else this.frame = frame;
+    }
+    terminate() { this.stopped = true; }
+  };
+  t.after(() => {
+    if (Worker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = Worker;
+  });
+  const file = (name, contents) => ({ webkitRelativePath: 'test/' + name, size: contents.length, text: async () => contents });
+  const { build } = await readBrowserBot([
+    file('bot.json', JSON.stringify({ id: 'reply-test', name: 'Reply test', version: '1.0.0', gameVersions: [DEFAULT_VERSION] })),
+    file('bot.js', 'export default () => null;'),
+  ], DEFAULT_VERSION);
+  let onStore;
+  attachBrowserBots(net, { subscribe: fn => { onStore = fn; } });
+  const receive = async (id, window = 'w') => {
+    handlers.get('m.aiDecision')({ seat: 1, window, build, observation: { id, context: { match: 'a', untimed: true } } });
+    await Promise.resolve();
+    const worker = workers.at(-1);
+    worker.onmessage({ data: { id, action: { t: 'g.ready', ready: true } } });
+    await Promise.resolve();
+  };
+  errors.push('RATE');
+  await receive('a');
+  assert.equal(timers.size, 1);
+  const [id, timer] = [...timers][0];
+  timers.delete(id);
+  assert.ok(timer.ms > 0);
+  timer.fn();
+  await Promise.resolve();
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[1], attempts[0]);
+  assert.equal(timers.size, 0);
+  errors.push('TIMEOUT');
+  await receive('b');
+  assert.equal(timers.size, 1);
+  const stale = [...timers.values()][0].fn;
+  await receive('c');
+  stale();
+  assert.deepEqual(attempts.map(x => x.id), ['a', 'a', 'b', 'c']);
+  errors.push('RATE');
+  await receive('d', 'next');
+  handlers.get('m.aiDecisionEnd')({ seat: 1, window: 'w' });
+  assert.equal(timers.size, 1);
+  handlers.get('m.aiDecisionEnd')({ seat: 1, window: 'next' });
+  assert.equal(timers.size, 0);
+  errors.push('BAD_MSG');
+  await receive('e', 'last');
+  assert.deepEqual(attempts.at(-1), { seat: 1, id: 'e', action: null, failure: 'invalid-action' });
+  errors.push('RATE');
+  await receive('f', 'next2');
+  handlers.get('m.result')();
+  assert.equal(timers.size, 0);
+
+  for (const [label, close] of [
+    ['leave', () => onStore({ room: null }, { room: { inMatch: true, code: 'ABCD' } })],
+    ['match-end', () => onStore({ room: { inMatch: false, code: 'ABCD' } }, { room: { inMatch: true, code: 'ABCD' } })],
+    ['same-room takeover', () => {
+      const room = { code: 'ABCD', inMatch: true };
+      onStore({ room, me: { playerId: 'ai_1' } }, { room, me: { playerId: 'spectator' } });
+    }],
+    ['drop', () => handlers.get('status')({ status: 'reconnecting' })],
+    ['replaced', () => handlers.get('status')({ status: 'closed' })],
+  ]) {
+    errors.push('RATE');
+    await receive(label);
+    const worker = workers.at(-1), count = attempts.length;
+    assert.equal(timers.size, 1);
+    close();
+    assert.ok(worker.stopped, label);
+    assert.equal(timers.size, 0, label);
+    worker.onerror();
+    assert.equal(attempts.length, count, label);
+  }
+  // A plugin can exhaust all the cards while the Worker is still choosing.
+  const ask = (window, id) => handlers.get('m.aiDecision')({ seat: 1, window, build,
+    observation: { id, context: { match: 'a', untimed: true } } });
+  ask('card', 'card-1');
+  await Promise.resolve();
+  const late = workers.at(-1);
+  handlers.get('m.aiDecisionEnd')({ seat: 1, window: 'card', reason: 'superseded' });
+  assert.ok(late.stopped);
+  ask('prep', 'prep-1');
+  await Promise.resolve();
+  const beforeError = attempts.length;
+  late.onmessage({ data: { error: true, message: 'old card failed' } });
+  assert.equal(attempts.length, beforeError);
+  assert.equal(workers.at(-1).frame.observation.id, 'prep-1');
+  handlers.get('m.result')();
+
+  // A new socket can receive a live turn before the hosted match processes
+  // resync. The reissued decision has a new ID but has not consumed an action.
+  const resume = (id, remaining) => handlers.get('m.aiDecision')({ seat: 1, window: 'resume', build,
+    observation: { id, context: { match: 'a', untimed: true, remaining } } });
+  resume('before-resume', 45);
+  await Promise.resolve();
+  const prior = workers.at(-1);
+  const sentBeforeResume = attempts.length;
+  resume('reissued', 45);
+  await Promise.resolve();
+  const fresh = workers.at(-1);
+  assert.ok(prior.stopped);
+  assert.notEqual(prior, fresh);
+  prior.onmessage({ data: { error: true, message: 'stale decision' } });
+  prior.onerror();
+  assert.equal(attempts.length, sentBeforeResume);
+  assert.equal(fresh.frame.observation.id, 'reissued');
+  fresh.onmessage({ data: { id: 'reissued', action: { t: 'g.refresh' } } });
+  await Promise.resolve();
+  assert.equal(attempts.at(-1).id, 'reissued');
+  resume('heard', 44);
+  await Promise.resolve();
+  assert.equal(workers.at(-1), fresh, 'a normal acknowledgement keeps strategy memory');
+  assert.equal(fresh.frame.observation.id, 'heard');
+  handlers.get('m.result')();
+
+  for (broken of ['constructor', 'setup', 'decide']) {
+    handlers.get('m.aiDecision')({ seat: 1, window: broken, build,
+      observation: { id: broken, context: { match: 'a', untimed: true } } });
+    await Promise.resolve();
+    assert.deepEqual(attempts.at(-1), { seat: 1, id: broken, action: null, failure: 'worker-error' });
+    assert.equal(timers.size, 0);
+  }
 });
 
 test('the browser restores only its locally received battle history after a worker restart', async t => {
@@ -362,6 +638,10 @@ test('the browser restores only its locally received battle history after a work
   assert.deepEqual(await send(0, 'a', 'w3', 3, 8), [{ round: 1, killed: 4 }, { round: 3, killed: 8 }]);
   assert.deepEqual(await send(0, 'b', 'w4', 1, 2), [{ round: 1, killed: 2 }]);
   await send(0, 'b', 'w5', 4, 3, 100000);
-  assert.equal(timers.at(-1), 60000, 'the browser worker waits at most the 60 s round budget');
+  assert.equal(timers.at(-1), 100000, 'worker follows the remaining prep budget');
+  const armed = timers.length;
+  handlers.get('m.aiDecision')({ seat: 0, build, window: 'w6',
+    observation: { id: 'w6', context: { match: 'b', kind: 'prep', untimed: true, budgetMs: 0x7fffffff } } });
+  assert.equal(timers.length, armed, 'untimed prep does not arm a worker timer');
   handlers.get('m.result')();
 });

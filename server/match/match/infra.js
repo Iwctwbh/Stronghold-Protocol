@@ -5,6 +5,7 @@
 // effectsMeta.js EffectDispatcher).
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
+import { PHASE } from '../../../shared/constants.js';
 import { buildDeployMap } from '../board.js';
 
 export class MatchInfra {
@@ -74,13 +75,16 @@ export class MatchInfra {
     if (this.test === true) this._testArmed = { seconds, fn, silent: !!silent };
   }
 
-  decisionSeconds(seconds, player = null) {
-    const human = player ? !player.botControlled : this.alivePlayers().some(p => !p.botControlled);
-    return human && seconds > 0 ? seconds * this.playerDecisionTimeScale : seconds;
+  decisionSeconds(seconds, player = null, includeDelegates = false) {
+    const scaled = player ? !player.botControlled : this.alivePlayers().some(p =>
+      !p.botControlled || (includeDelegates && p.isBot && this.browserBots?.bySeat.has(p.seat)));
+    return scaled && seconds > 0 ? seconds * this.playerDecisionTimeScale : seconds;
   }
 
   setDecisionDeadline(seconds, fn, player = null) {
-    const scaled = this.decisionSeconds(seconds, player);
+    // Apply the room multiplier to delegated prep in AI-only rooms. A plugin
+    // offer opened during prep still uses the ordinary offer timing rules.
+    const scaled = this.decisionSeconds(seconds, player, !this.test && this.phase === PHASE.PREP);
     this.setDeadline(scaled, fn);
     if (scaled !== seconds && this.deadline > 0) this.decisionTotalSeconds = this.scaled(scaled * 1000) / 1000;
   }

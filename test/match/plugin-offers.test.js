@@ -11,6 +11,7 @@ import { makeMatch } from './harness.js';
 import { validateC2S } from '../../shared/protocol.js';
 import { replayTestMatch, decodeTestTrace } from '../../server/match/testReplay.js';
 import { FakeBattle } from './fakeBattle.js';
+import { BrowserBotDriver } from '../../server/match/browserDriver.js';
 import { PHASE } from '../../shared/constants.js';
 import { readOfferFile, readOfferCards } from '../../shared/plugins/offers.js';
 
@@ -278,6 +279,171 @@ test('a nonblocking window does not resume or hold the phase and uses the scaled
   h.sched.advance(1);
   assert.equal(h.m.offerWin.length, 0);
   h.m.dispose();
+});
+
+test('a pending nonblocking offer cannot consume the only scheduled browser prep turn', () => {
+  for (const delay of [400, 1200, 5200]) {
+    const offer = window_({ quorum: 'none', windowSec: 10 }, { at: ['prep'], rounds: [1] });
+    const h = matchWith([offer], { humans: 1 });
+    const { m, sched } = h;
+    try {
+      h.start();
+      assert.ok(h.drive(() => m.phase === PHASE.ROUND_START));
+      const bot = m.order.find(p => p.isBot);
+      const playerId = 'p_0';
+      m.browserBots = new BrowserBotDriver(m, [{ seat: bot.seat, playerId, bundle: { id: 'test' } }]);
+      h.toPrep();
+      const get = () => h.lastTo(playerId, 'm.aiDecision').observation;
+      const first = get();
+      assert.equal(first.context.kind, 'offer');
+      assert.equal(m.deadline, 0);
+      assert.ok(m.handle(playerId, { t: 'g.ready', ready: true }).ok);
+      sched.advance(delay);
+      if (delay < 5000) {
+        assert.equal(get().id, first.id);
+        assert.ok(m.handle(playerId, { t: 'g.aiAction', seat: bot.seat, id: first.id, action: null }).ok);
+      }
+      assert.ok(h.run(() => get().context.kind === 'prep'));
+      assert.equal(get().context.untimed, true);
+      assert.ok(m.handle(playerId, { t: 'g.aiAction', seat: bot.seat, id: get().id, action: { t: 'g.ready', ready: true } }).ok);
+      assert.ok(h.run(() => m.round === 2));
+      assert.deepEqual(h.logs.error, []);
+    } finally { m.dispose(); }
+  }
+});
+
+test('a battleCheck offer overlapping an AI card turn resumes the turn on reply or timeout', () => {
+  for (const delay of [2300, 3200, 5100]) {
+    const offer = window_({ quorum: 'none' }, { at: 'battleCheck', rounds: [3] });
+    const h = matchWith([offer], { humans: 1, fake: true, seed: 42 });
+    const { m, sched } = h;
+    try {
+      h.start();
+      h.toPrep(2);
+      const bot = m.order.find(p => p.isBot);
+      assert.ok(h.run(() => bot.ready));
+      const playerId = 'p_0';
+      m.browserBots = new BrowserBotDriver(m, [{ seat: bot.seat, playerId, bundle: { id: 'test' } }]);
+      assert.ok(h.drive(() => m.round === 3 && m.phase === PHASE.ROUND_START));
+      const start = sched.now();
+      const get = () => h.lastTo(playerId, 'm.aiDecision').observation;
+      const pass = () => m.handle(playerId, { t: 'g.aiAction', seat: bot.seat, id: get().id, action: null });
+      assert.ok(h.drive(() => m.phase === PHASE.SP_DRAFT && m.spTurn() === bot.playerId));
+      assert.equal(get().context.kind, 'offer');
+      sched.advance(start + delay - sched.now());
+      if (delay < 5000) {
+        assert.equal(get().context.kind, 'offer');
+        assert.ok(pass().ok);
+      }
+      assert.ok(h.run(() => get().context.kind === 'card', { maxTime: 10000 }));
+      assert.ok(pass().ok);
+      h.toPrep(3);
+      assert.ok(h.run(() => get().context.kind === 'prep'));
+      assert.deepEqual(h.logs.error, []);
+    } finally { m.dispose(); }
+  }
+});
+
+test('simultaneous plugin offers reach a delegated seat once per sequence and cannot hold prep', () => {
+  for (const connection of ['stay', 'resume', 'disconnect']) {
+    const offers = ['one', 'two'].map(pluginId => ({
+      ...window_({}, { at: 'prep', rounds: [1] }), pluginId,
+    }));
+    const h = matchWith(offers, { fake: true, humans: 1 });
+    const { m, sched } = h;
+    try {
+      h.start();
+      assert.ok(h.drive(() => m.phase === PHASE.ROUND_START));
+      const bot = m.order.find(p => p.isBot), playerId = 'p_0';
+      m.browserBots = new BrowserBotDriver(m, [{ seat: bot.seat, playerId, bundle: { id: 'test' } }]);
+      assert.ok(h.run(() => m.offerWin.length === 2));
+      const rewards = m.offerWin.slice();
+      for (const w of rewards) assert.ok(m.handle(playerId, intent(w)).ok);
+      m.offersChanged(); // Reconsidering the same two windows must not add duplicate turns.
+      if (connection === 'resume') m.browserBots.reconnect(playerId, true);
+      if (connection === 'disconnect') m.browserBots.disconnect(playerId);
+      else for (const w of rewards) {
+        const current = m.browserBots.windows.get(bot.seat);
+        assert.equal(current?.decision.key, 'offer:' + w.seq);
+        const action = intent(w, 1);
+        assert.ok(m.handle(playerId, { t: 'g.aiAction', seat: bot.seat, id: current.request, action }).ok);
+        assert.equal(w.picks.get(bot.playerId).idx, 1);
+        sched.advance(0);
+      }
+      assert.ok(h.run(() => m.phase === PHASE.PREP, { maxTime: 10000 }), connection);
+      assert.ok(rewards.every(w => w.picks.size === 2));
+      assert.deepEqual(h.logs.error, []);
+    } finally { m.dispose(); }
+  }
+});
+
+// A nonblocking plugin may grant equipment from the same limited stock as
+// the R3 draft. Decline the bot's grants, leaving the human's open throughout.
+function startRewardDraft(t, items) {
+  const offers = items.map((item, i) => window_({ id: 'stock-' + i, quorum: 'none', onTimeout: 'skip',
+    apply: { item } }, { at: 'battleCheck', rounds: [3] }));
+  const h = matchWith(offers, { difficulty: 'FUNNY', humans: 1, fake: true, seed: 42 });
+  const { m, sched } = h;
+  t.after(() => m.dispose());
+  h.start();
+  h.toPrep(2);
+  const bot = m.order.find(p => p.isBot), playerId = 'p_0';
+  assert.ok(h.run(() => bot.ready));
+  m.browserBots = new BrowserBotDriver(m, [{ seat: bot.seat, playerId, bundle: { id: 'test' } }]);
+  assert.ok(h.drive(() => m.round === 3 && m.phase === PHASE.ROUND_START));
+  const rewards = m.offerWin.slice();
+  assert.equal(rewards.length, items.length);
+  const current = () => m.browserBots.windows.get(bot.seat);
+  const pass = () => m.handle(playerId, { t: 'g.aiAction', seat: bot.seat, id: current().request, action: null });
+  for (const w of rewards) {
+    assert.equal(current()?.decision.key, 'offer:' + w.seq);
+    assert.ok(pass().ok);
+    sched.advance(0);
+  }
+  h.runToPhase(PHASE.SP_DRAFT, 3);
+  assert.equal(m.deadline, 0);
+  assert.equal(m.spTurn(), playerId);
+  return { h, m, playerId, bot, rewards, current, pass };
+}
+
+test('a delayed card fallback skips stock exhausted by a nonblocking reward', t => {
+  const item = 'chess_item_5_01_e_a';
+  const items = ['b', 'b', 'b', 'a'].map(suffix => item.slice(0, -1) + suffix);
+  const { h, m, bot, playerId, rewards, current, pass } = startRewardDraft(t, items);
+  for (const w of rewards.slice(0, 3)) assert.ok(m.handle(playerId, intent(w)).ok);
+  assert.ok(m.handle(playerId, { t: 'g.choice', idx: 0 }).ok);
+  assert.ok(h.run(() => current()?.decision.kind === 'card', { maxTime: 10000 }));
+  const draft = m.sp;
+  assert.equal(draft.cards[5].id, item);
+  assert.equal(m.itemPool.left(item), 1);
+  assert.ok(m.handle(playerId, intent(rewards[3])).ok);
+  assert.equal(m.itemPool.left(item), 0);
+  const available = draft.cards.filter(c => m.spCardAvailable(c)).map(c => c.idx);
+  assert.deepEqual(available, [1, 2, 3, 4]);
+  assert.ok(pass().ok);
+  assert.ok(available.includes(draft.picks[bot.playerId]));
+  assert.ok(h.run(() => m.phase === PHASE.PREP, { maxTime: 10000 }));
+  assert.deepEqual(h.logs.error, []);
+});
+
+test('nonblocking rewards can sell out the entire draft on an untimed human or AI turn', t => {
+  // R3 seed 42. Gold grants use two copies. The human takes card 0 before an AI turn.
+  const stock = [['4_06', 8], ['4_08', 7], ['4_02', 6], ['4_07', 8], ['1_02', 4], ['5_01', 7]];
+  for (const turn of ['human', 'scheduled', 'delegated']) {
+    const items = stock.slice(turn === 'human' ? 0 : 1).flatMap(([code, n]) =>
+      Array.from({ length: Math.ceil(n / 2) }, (_, i) => 'chess_item_' + code + '_e_' + (2 * i + 1 < n ? 'b' : 'a')));
+    const { h, m, playerId, rewards, current } = startRewardDraft(t, items);
+    if (turn !== 'human') assert.ok(m.handle(playerId, { t: 'g.choice', idx: 0 }).ok);
+    if (turn === 'delegated') assert.ok(h.run(() => current()?.decision.kind === 'card'));
+    const remaining = m.sp.cards.filter(c => m.spCardAvailable(c));
+    assert.equal(remaining.length, turn === 'human' ? 6 : 5);
+    for (const w of rewards) assert.ok(m.handle(playerId, intent(w)).ok);
+    for (const c of remaining) assert.equal(m.itemPool.left(c.id), 0);
+    assert.ok(h.run(() => m.phase === PHASE.PREP && m.round === 3, { maxTime: 10000 }), turn);
+    assert.ok(h.run(() => current()?.decision.kind === 'prep', { maxTime: 2000 }), turn);
+    if (turn === 'delegated') assert.equal(h.lastTo(playerId, 'm.aiDecisionEnd').reason, 'superseded');
+    assert.deepEqual(h.logs.error, []);
+  }
 });
 
 test('majority is strictly more than half; departure and autoplay release waiting seats', () => {

@@ -87,7 +87,7 @@
 //                           clear bot/autoplay, set the spectator's name, loneHuman, aiTakeoverRound. The lobby
 //                           rebinds the session, seat and token. A version match host answers this like handle.
 // onDisconnect(playerId)    A human's socket dropped. The seat is kept; apply the auto-play policy.
-// onReconnect(playerId)     The human is back (new socket with its token) or re-sent hello on a live socket
+// onReconnect(playerId, resumed?)  The human is back (resumed=true for a new socket) or re-sent hello on a live socket
 //                           (a resync request). May be called without a preceding onDisconnect. Resend full
 //                           state: m.public, m.private and, if a battle is on (client-side combat), the
 //                           b.start of the field the player is on / watching (server-run mode: m.field + b.snap).
@@ -101,7 +101,7 @@
 //                           treat as quit (AI takes over / eliminated per DESIGN). No onDisconnect follows.
 // dispose()                 Stop every timer/interval and release resources. Idempotent. After dispose the
 //                           platform ignores send/broadcast/onEnd from this instance.
-// addSpectator(id)          (optional for the platform) A spectator seat joined during the match, came back or asked
+// addSpectator(id, resumed?)  (optional for the platform, same new-socket flag as onReconnect) A spectator seat joined during the match, came back or asked
 //                           for a resync: register it (idempotent) and resend what an ELIMINATED player watching sees —
 //                           m.public and, while a battle runs, the b.start (watch) of the field it watches (default: the
 //                           field of the player it follows — the one it last watched, else the first player still in;

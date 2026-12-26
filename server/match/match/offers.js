@@ -132,6 +132,7 @@ export class MatchOffers {
     else if (effect.layers) ps.addLayers(effect.layers.bond, effect.layers.count, { reason });
     else if (effect.item && !ps.acquireItem(effect.item, { source: reason })) return false;
     else if (effect.chess && !ps.acquireChess(effect.chess, { source: reason })) return false;
+    if (effect.item && this.sp) this.checkDraftStock();
     this.journal?.effect(ps, { kind: 'reward', id: effect.item ?? effect.chess ?? card.id, item: !!effect.item,
       source: reason, level: ps.shop.level }, 'system');
     ps.dirty();

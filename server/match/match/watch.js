@@ -16,10 +16,14 @@ export class MatchWatch {
    * A spectator seat (community report #26; server/lobby.js spectate) joined during the match, came back or asked for a
    * resync: registered once, then resent what an eliminated player watching sees (_resync — never an m.private).
    */
-  addSpectator(playerId) {
+  addSpectator(playerId, resumed = false) {
     if (this.disposed) return;
     const s = this._spectator(playerId);
-    if (s) this.guard(() => { this.browserBots?.reconnect(playerId); this.fillRoundController(); this._resync(s); });
+    if (s) this.guard(() => {
+      this.fillRoundController();
+      this._resync(s);
+      this.browserBots?.reconnect(playerId, resumed);
+    });
   }
 
   /** The spectator left (room.leave / g.leave, removed by the host, reconnect window expired). */
