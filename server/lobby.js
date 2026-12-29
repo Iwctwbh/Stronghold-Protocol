@@ -185,19 +185,12 @@
 //     checked against the room's own data (and its 自选 list). When the worker stops (a crash, the watchdog), the match
 //     ends with summary.reason 'plugin-crash' | 'plugin-hang' | 'plugin-start' and the room is back in its lobby.
 //   * Spectator seats (community report #26, owner's decision 2026-10-04 — a remake feature, the official room has none):
-//     room.spectate { code } joins a co-op room as a viewer, in its lobby or while its
-//     match runs (▸ solo rooms: ROOM_FULL). A spectator is not a player: never in `seats`, never counted for the 1–4 players
-//     or the start gate, never host, never keeps a room alive (a room whose last human leaves closes with room.closed
-//     {empty} for its spectators). It receives room.state (`spectators: [{ playerId, name, connected }]`) and every match
-//     broadcast (m.public, m.ticker, m.emote, b.pool — public data); the match registers it (opts.spectators /
-//     addSpectator) and shows it fields like an eliminated player (b.start watch / m.field), never an m.private. It may
-//     only g.watch (the heavy bucket, like every watcher), g.leave / room.leave, and room.loadout / room.ownership /
-//     room.diy (stored for its session, never handed to the match); anything else → SPECTATOR (▸ emotes too). Host: room.removeSpectator { playerId } any
-//     time → room.closed {kicked} to it. A spectator in a LOBBY room may take a free player seat with room.join of the same
-//     code. Before a match a player may switch to a free spectator seat if another connected human remains (a
-//     disconnected seat does not count — NOT_READY 'at least one player must remain seated', so the host is never handed
-//     to a seat that cannot start, kick or open a version vote). The spectator list is uncapped; a solo room stays
-//     ROOM_FULL 'solo room'. The spectator record keeps that seat's content and contentGen, so a
+//     room.spectate { code } joins a co-op room outside the four-player roster, before or during a match. The legacy
+//     spectator count is display metadata. A spectator gets public broadcasts and watched fields, never m.private.
+//     In the lobby a seated member may switch to watching. The last online player can stay as host and start an
+//     all-AI match. A visitor joining a four-AI room watches automatically. Solo rooms still refuse spectators.
+//     roomAi.js selects the initial controllers and confirmed delegates. The match authorizes each controller action.
+//     The spectator record keeps that seat's content and contentGen, so a
 //     needsContent room (the lobby default, 规程) still stamps a loadout sent while watching with the room's cs. The
 //     host migrates, a version vote is cancelled, and the session keeps its preferences (#76). Readiness and plugin
 //     consent reset on the new seat. Disconnect / grace / reconnect / expiry work as for
@@ -243,10 +236,6 @@
 
 import { aiTakeover, resetAiTakeover, reconcileAiTakeover, afterReconcile } from './aiTakeover.js';
 import { randomBytes, randomInt } from 'node:crypto';
-import { mergeArchive } from '../shared/archive.js';
-import { recoveryWriter, readRecovery } from './recovery.js';
-import { createJournalSink } from './journalSink.js';
-import { newRoomAiConfig, roomAiView, roomAiRequest, matchAiOptions } from './roomAi.js';
 import { DIFFICULTIES, ERR, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, acceptedSpectatorSeats, modeIdFor } from '../shared/constants.js';
 import { checkLoadout, checkLoadoutOps, cultivationCharIds, checkNotOwned, checkDiyPicks, charPotentialChanges, checkSkinSelection, operatorCharIds } from '../shared/protocol.js';
 import { encode, isErrCode, sendRaw, sendSession } from './net.js';
@@ -254,6 +243,11 @@ import { getData as defaultGetData, lookup } from './data.js';
 import { Match as DefaultMatch } from './match/Match.js';
 import { KITTED_CHARS } from './sim/content/kits/index.js';
 import { PeerRelay } from './peerRelay.js';
+import { configureRoomAi, RoomAi } from './roomAi.js';
+import { openRoomArchive } from './roomArchive.js';
+import { createJournalSink } from './journalSink.js';
+import { allowCodeJoin, recoveryLocked, recoverySeat, RecoveryUploads, reservedHumans, restoreRoster,
+  resumeRoom, standIn, validRecoveryStart } from './roomRecovery.js';
 
 const VANILLA_KITTED = new Set(KITTED_CHARS);
 import { isContentHash } from '../shared/plugins/identity.js';
@@ -278,6 +272,7 @@ export const LOBBY_DEFAULTS = Object.freeze({
   versionRetryMs: 5_000,  // no new version proposal this long after a declined or expired vote [ASSUMED]
   versionProposeGapMs: 300, // nor this soon after the last proposal (重刷's debounce)
   roomCode: null,         // --room-code / roomCode: a fixed alliance key for every new room (null = random per room)
+  playerDecisionTimeScale: 1000,
 });
 
 /** The stamp of a setting a version room's page sent before it reported the room's content ready (header). */
@@ -433,11 +428,12 @@ export class Room {
     this.hostId = null;
     /** @type {(Seat | null)[]} */
     this.seats = new Array(MAX_SEATS).fill(null);
-    /** @type {{ playerId: string, name: string, connected: boolean, content?: 'ready' | 'failed' | null, contentGen?: number }[]} spectator member records */
+    /** @type {{ playerId: string, name: string, connected: boolean, content?: 'ready' | 'failed' | null, contentGen?: number }[]} */
     this.spectators = [];
     this.observerHosted = false;
-    this.botConfig = newRoomAiConfig();
-    /** Legacy metadata only: this fork does not enforce a spectator cap. */
+    this.botConfig = new RoomAi();
+    this.recovery = null;
+    /** Display value for older clients. */
     this.maxSpectators = MAX_SPECTATORS;
     /** @type {any} running Match instance */
     this.match = null;
@@ -496,20 +492,23 @@ export class Room {
   /** Lowest free seat index, or -1. */
   freeSeat() { return this.seats.indexOf(null); }
 
-  // A recovered player's temporary bot is a real occupied seat, not an ordinary AI slot.
-  recoveryPlaceholders() {
-    return this.recovery?.seats.filter(s => !s.isBot && this.seats[s.seat]?.isBot) ?? [];
+  onlyBots() {
+    return this.mode === 'coop' && this.seats.some(s => s?.isBot) && this.seats.every(s => !s || s.isBot);
   }
 
-  recoveryByCode() {
-    return !!this.recovery?.portable && this.mode === 'coop';
+  fourBots() { return this.mode === 'coop' && this.seats.every(s => s?.isBot); }
+
+  // A lobby with remaining AI seats or a saved co-op roster can pass control to a viewer.
+  // The optional departing member is excluded when testing whether a fixed code can be reused.
+  hostCandidates(except = null) {
+    if (this.mode !== 'coop') return [];
+    const onlyAiLeft = this.seats.some(s => s?.isBot) && !this.activeHumans().some(s => s.playerId !== except);
+    return this.observerHosted || this.recovery || onlyAiLeft ? this.spectators : [];
   }
 
-  fourBots() { return this.mode === 'coop' && this.seats.every(seat => seat?.isBot); }
-
-  onlyBots() { return this.mode === 'coop' && this.seats.some(seat => seat?.isBot) && this.seats.every(seat => !seat || seat.isBot); }
-
-  hasPeople() { return this.activeHumans().length > 0 || (this.onlyBots() || !this.match && this.observerHosted) && this.spectators.length > 0; }
+  hasPeople(except = null) {
+    return this.activeHumans().some(s => s.playerId !== except) || this.hostCandidates(except).some(s => s.playerId !== except);
+  }
 
   /** Humans that have not departed, in seat order. @returns {Seat[]} */
   activeHumans() { return this.seats.filter((s) => s && !s.isBot && !s.left); }
@@ -519,7 +518,7 @@ export class Room {
    * @param {number} [now] the lobby's clock (an open version vote's remainingMs)
    */
   toState(now = Date.now()) {
-    const reserved = this.recovery ? this.recoveryPlaceholders() : null;
+    const reserved = this.recovery && reservedHumans(this);
     return {
       t: 'room.state',
       ...(this.aiTakeoverEnabled ? { aiTakeoverEnabled: true, aiTakeoverVotes: this.aiTakeoverVotes || [] } : {}),
@@ -529,11 +528,11 @@ export class Room {
       difficulty: this.difficulty,
       aiPicksLast: this.aiPicksLast,
       inMatch: !!this.match,
-      ...(this.recovery && { recoveryRound: this.recovery.round, recoveryCanJoin: !this.match && this.recoveryByCode() && reserved.length > 0 }),
-      ...(this.mode === 'coop' && { ai: roomAiView(this) }),
+      ...(this.mode === 'coop' && !this.test && { ai: this.botConfig.view(this) }),
+      ...(reserved && { recoveryRound: this.recovery.round, recoveryCanJoin: allowCodeJoin(this) && reserved.length > 0 }),
       seats: this.seats.map((s) => (s
         ? { seat: s.seat, playerId: s.playerId, name: s.name, isBot: s.isBot, ready: s.ready, connected: s.connected && !s.left,
-          ...(reserved?.some(original => original.seat === s.seat) && { recoveryPlaceholder: true }),
+          ...(reserved?.some(row => row.seat === s.seat) && { recoveryPlaceholder: true }),
           // a room with gameplay plugins (header "Gameplay plugins"): has this player's page loaded and checked its content?
           ...(this.needsContent && !s.isBot ? { content: s.content || 'loading' } : {}),
           // 名片干员 (room.card): only a human seat with a card carries the key
@@ -543,6 +542,7 @@ export class Room {
           ...(!s.isBot && s.skins && Object.keys(s.skins).length ? { skins: s.skins } : {}) }
         : null)),
       spectators: this.spectators.map((s) => ({ playerId: s.playerId, name: s.name, connected: s.connected, ...(this.needsContent ? { content: /** @type {any} */ (s).content || 'loading' } : {}) })),
+      // omitted at the default, so a default room's room.state stays identical (the client falls back to MAX_SPECTATORS)
       ...(this.maxSpectators !== MAX_SPECTATORS ? { maxSpectators: this.maxSpectators } : {}),
       ...(this.content ? { content: this.content.trusted ? {...this.content, trusted:{...this.content.trusted, consent:Object.fromEntries(this.seats.filter(x => x && !x.isBot).map(x => [x.seat,x.consentCs === this.content.cs]))}} : this.content } : {}),
       // another official version than 第二期下半, and its open vote (header "Official versions"): omitted otherwise, so a
@@ -592,7 +592,6 @@ export class Lobby {
   constructor({ registry, log = noopLog, MatchClass = DefaultMatch, getData = defaultGetData, now = Date.now, seedFn, content = null, plugins = null, hosts = null,
     versions = null, versionHosts = null, simPool = null, options = {} }) {
     this.registry = registry;
-    this.journalSink = createJournalSink(process.env.SP_OPERATION_LOG_DIR, log);
     /** the vanilla content set every room plays (header "Content identity"), or null */
     this.vanilla = content && isContentHash(content.cs) ? Object.freeze({ cs: content.cs, vanilla: true, plugins: Object.freeze([]) }) : null;
     /** the server's room sets — visual and content (header "The room's plugins", "Gameplay plugins"), or null */
@@ -620,6 +619,7 @@ export class Lobby {
       delete options.testHost;
     }
     this.opts = { ...LOBBY_DEFAULTS, ...options };
+    // An unusable spectator cap (0, junk, above 8) is dropped, so rooms keep MAX_SPECTATORS (config.js already warned).
     if (Object.hasOwn(this.opts, 'maxSpectators') && acceptedSpectatorSeats(this.opts.maxSpectators) == null) {
       delete this.opts.maxSpectators;
     }
@@ -648,8 +648,9 @@ export class Lobby {
     this.graceTimers = new Map();
     /** @type {Map<string, NodeJS.Timeout>} deferred (coalesced) resyncs by playerId */
     this.resyncTimers = new Map();
-    /** In-flight browser checkpoint uploads; one bounded upload per player. */
-    this.recoveryUploads = new Map();
+    this.recoveryUploads = new RecoveryUploads();
+    this.journalSink = createJournalSink(process.env.SP_OPERATION_LOG_DIR, this.log, this.opts.customMounts);
+    this.pendingArchives = new Set();
     /** per-network limit warnings: at most one log line per 10 s (the rest are counted) */
     this.limitLog = { at: -Infinity, suppressed: 0 };
     this.peerRelay = new PeerRelay({ now, log });
@@ -871,12 +872,15 @@ export class Lobby {
    * @param {{ from?: { seat: Seat, gen: number } | null } | null} [ctx]
    */
   handleMessage(session, msg, ctx = null) {
-    const pending = this.roomOf(session)?.recovery;
-    if (pending && msg.t === 'room.aiAssign' && !pending.seats.find(s => s.seat === msg.seat)?.isBot) return fail(ERR.BAD_TARGET);
-    if (pending && /^room\.(setDifficulty|setPlugins|proposeVersion|addBot|removeBot|setMode|setVersion)/.test(msg.t)) return fail(ERR.BAD_TARGET);
+    if (recoveryLocked(this.rooms.get(session.roomCode), msg.t)) return fail(ERR.BAD_TARGET);
     switch (msg.t) {
-      case 'room.resume': return this.resume(session, msg);
-      case 'room.resumeBackup': return this.resumeBackup(session, msg);
+      case 'room.resume': return resumeRoom(this, session, msg);
+      case 'room.resumeBackup': return this.recoveryUploads.receive(this, session, msg);
+      case 'room.setBotStrategy':
+      case 'room.setBotForecast':
+      case 'room.aiRegister':
+      case 'room.aiAccept':
+      case 'room.aiAssign': return configureRoomAi(this, session, msg);
       case 'room.create': return this.create(session, msg);
       case 'room.join': return this.join(session, msg);
       case 'room.leave': return this.leave(session);
@@ -887,16 +891,6 @@ export class Lobby {
       case 'room.setAiTakeover': return this.setAiTakeover(session, msg);
       case 'room.aiRequest':
       case 'room.aiVote': return aiTakeover(this, session, msg);
-      case 'room.setBotStrategy':
-      case 'room.setBotForecast':
-      case 'room.aiRegister':
-      case 'room.aiAssign':
-      case 'room.aiAccept': {
-        const room = this.roomOf(session);
-        const result = roomAiRequest(room, session.playerId, msg);
-        if (result.ok) this.broadcastState(room);
-        return result;
-      }
       case 'room.addBot': return this.addBot(session);
       case 'room.removeBot': return this.removeBot(session, msg);
       case 'room.kick': return this.kick(session, msg);
@@ -945,7 +939,7 @@ export class Lobby {
   /** The session's socket closed. @param {import('./net.js').Session} session */
   onDisconnect(session) {
     this.peerRelay.disconnect(session);
-    this.recoveryUploads.delete(session.playerId);
+    this.recoveryUploads.drop(session.playerId);
     this.clearResync(session.playerId); // the next resume resyncs immediately
     const room = this.roomOf(session);
     // a solo run may be resumed within singleReconnectTime (24 h); everything else keeps the registry's window
@@ -960,7 +954,7 @@ export class Lobby {
     seat.contentGen = (seat.contentGen || 0) + 1;
     // a voter's socket dropped: the version vote is void (header "Official versions")
     if (player && room.versionVote?.voters.includes(session.playerId)) this.voidVersionVote(room, 'members');
-    // a spectator's seat is kept like a player's (nothing to tell the match: it plays no field)
+    // A viewer can run an AI. Its current window must fall back on a real disconnect.
     if (room.match) {
       if (player || room.botConfig.packages.has(session.playerId)) {
         // a match in a match host hears it in order with the room's messages (header "Gameplay plugins") — not at
@@ -974,9 +968,9 @@ export class Lobby {
 
   /** The session's reconnect window elapsed (already removed from the registry). */
   onExpire(session) {
+    this.recoveryUploads.drop(session.playerId);
     session.notice = null;
     session.pendingResult = null;
-    this.recoveryUploads.delete(session.playerId);
     this.clearResync(session.playerId);
     const code = session.roomCode;
     const room = code ? this.rooms.get(code) : null;
@@ -1011,91 +1005,7 @@ export class Lobby {
   // room.* handlers
   // ---------------------------------------------------------------------------------------------------
 
-  recoveryBot(seat) {
-    return { seat, playerId: 'ai_' + randomBytes(8).toString('hex'), name: 'AI · P' + (seat + 1),
-      isBot: true, ready: true, connected: true, left: false };
-  }
-
-  async resume(session, { ticket, code, backup = null }) {
-    let opened;
-    try { opened = await readRecovery(ticket, backup); } catch { return fail(ERR.BAD_TARGET, 'save unavailable'); }
-    if (!session.connected || this.registry.byId(session.playerId) !== session) return fail(ERR.BAD_TARGET);
-    const { save, seat } = opened;
-    const cur = this.roomOf(session);
-    if (cur?.match) return fail(ERR.ROOM_STARTED);
-    if (code) {
-      const room = this.rooms.get(code);
-      if (seat < 0 || !room?.recovery || room.recovery.group !== save.group || room.match
-        || !room.seats[seat]?.isBot || room.seatOf(session.playerId)) return fail(ERR.BAD_TARGET);
-      if (cur === room) room.spectators = room.spectators.filter(s => s.playerId !== session.playerId);
-      else if (cur) this.removeMember(cur, session.playerId);
-      room.seats[seat] = this.humanSeat(seat, session, room);
-      room.botConfig.assignments.delete(seat);
-      session.roomCode = code;
-      session.notice = session.pendingResult = null;
-      this.broadcastState(room);
-      return OK;
-    }
-    if ((this.baseContent(save.version)?.cs ?? null) !== save.cs) return fail(ERR.VERSION_UNKNOWN);
-    const result = this.create(session, { ...save, plugins: [] }, false);
-    if (result.error) return result;
-    const room = this.roomOf(session);
-    room.recovery = save;
-    room.seats.fill(null);
-    for (const s of save.seats) {
-      room.seats[s.seat] = s.seat === seat ? this.humanSeat(seat, session, room)
-        : s.isBot ? { ...s, ready: true, connected: true, left: false } : this.recoveryBot(s.seat);
-    }
-    if (seat === -1) {
-      room.observerHosted = true;
-      room.spectators.push({ playerId: session.playerId, name: session.name, connected: true });
-    }
-    this.broadcastState(room);
-    return OK;
-  }
-
-  /**
-   * Rebuild a missing server checkpoint from the private copy archived by the browser. Chunks stay below the
-   * WebSocket frame limit; one bounded upload is held per player and expires after a minute or on disconnect.
-   */
-  async resumeBackup(session, msg) {
-    if (!session.connected || this.registry.byId(session.playerId) !== session) return fail(ERR.BAD_TARGET);
-    if (msg.index >= msg.count) return fail(ERR.BAD_MSG, 'bad backup chunk');
-    const now = this.now();
-    for (const [playerId, upload] of this.recoveryUploads) {
-      if (now - upload.started > 60_000) this.recoveryUploads.delete(playerId);
-    }
-    let upload = this.recoveryUploads.get(session.playerId);
-    if (upload && (upload.portable !== !!msg.portable || upload.id !== msg.id || upload.ticket !== msg.ticket
-      || upload.count !== msg.count || upload.code !== (msg.code ?? null))) {
-      this.recoveryUploads.delete(session.playerId);
-      upload = null;
-    }
-    if (!upload) {
-      if (this.recoveryUploads.size >= 64) return fail(ERR.RATE, 'too many recovery uploads');
-      upload = { portable: !!msg.portable, id: msg.id, ticket: msg.ticket, count: msg.count, code: msg.code ?? null,
-        started: now, chunks: new Array(msg.count), received: 0, characters: 0 };
-      this.recoveryUploads.set(session.playerId, upload);
-    }
-    if (upload.chunks[msg.index] != null) {
-      return upload.chunks[msg.index] === msg.data ? OK : fail(ERR.BAD_MSG, 'conflicting backup chunk');
-    }
-    upload.chunks[msg.index] = msg.data;
-    upload.received++;
-    upload.characters += msg.data.length;
-    if (upload.characters > 160 * 48 * 1024) {
-      this.recoveryUploads.delete(session.playerId);
-      return fail(ERR.BAD_MSG, 'backup too large');
-    }
-    if (upload.received !== upload.count) return OK;
-    this.recoveryUploads.delete(session.playerId);
-    const body = upload.chunks.join('');
-    const backup = { format: msg.portable ? 'sp-recovery-backup/3' : 'sp-recovery-backup/2', id: upload.id, body,
-      size: Buffer.from(body, 'base64').length };
-    return this.resume(session, { ticket: upload.ticket, code: upload.code ?? undefined, backup });
-  }
-
-  create(session, { mode, difficulty: asked, test, version: askedVersion, soloUnlimited, modeId: askedMode, plugins } = {}, announce = true) {
+  create(session, { mode, difficulty: asked, test, version: askedVersion, soloUnlimited, modeId: askedMode, plugins } = {}, recovery = null) {
     // A test room exists only when the process switch allowed it. The check runs before the room is built.
     if (test === true && this.testEnabled !== true) return fail(ERR.TEST_DISABLED);
     // the official version (header "Official versions"): left out, the server's default
@@ -1110,8 +1020,8 @@ export class Lobby {
     if (cur && cur.match) return fail(ERR.ROOM_STARTED, 'leave your running match first');
     if (this.rooms.size >= this.opts.maxRooms) return fail(ERR.INTERNAL, 'too many rooms');
     const key = session.limitKey || null;
-    // The room being left disappears with this create when the creator is its only human (a spectator is none).
-    const leaving = !!cur && cur.activeHumans().length === 1 && !cur.spectatorOf(session.playerId);
+    // Count the old room as released only when it has no remaining host candidate.
+    const leaving = !!cur && !cur.hasPeople(session.playerId);
     if (key && this.opts.maxRoomsPerAddr > 0) {
       if (this.countRooms((r) => r.ownerKey === key) - (leaving && cur.ownerKey === key ? 1 : 0) >= this.opts.maxRoomsPerAddr) {
         this.limitWarn(`room limit (${this.opts.maxRoomsPerAddr}) reached for ${session.addr}`);
@@ -1125,9 +1035,7 @@ export class Lobby {
     const fixedIsMine = !!fixed && !!cur && this.rooms.get(fixed) === cur;
     if (fixed) {
       const taken = this.rooms.get(fixed);
-      const mine = cur && cur.seatOf(session.playerId);
-      const onlyMe = mine && cur.activeHumans().length === 1;
-      if (taken && !(taken === cur && onlyMe)) {
+      if (taken && !(taken === cur && leaving)) {
         return fail(ERR.ROOM_CODE_TAKEN, 'the fixed alliance key is in use');
       }
     }
@@ -1157,7 +1065,8 @@ export class Lobby {
     room.content = initial;
     if (initial !== this.baseContent(version)) this.holdContent(initial);
     room.ownerKey = key;
-    room.seats[0] = this.humanSeat(0, session, room);
+    if (recovery) restoreRoster(this, room, session, recovery);
+    else room.seats[0] = this.humanSeat(0, session, room);
     room.hostId = session.playerId;
     this.rooms.set(code, room);
     session.roomCode = code;
@@ -1167,11 +1076,11 @@ export class Lobby {
     if (plugins !== undefined && initial?.plugins?.length) {
       this.log.info(`[lobby] ${code} plugins: ${initial.plugins.map((p) => `${p.id}@${p.version}`).join(', ')}${room.modded ? ` (content ${initial.cs.slice(0, 8)})` : ''}`);
     }
-    if (announce) this.broadcastState(room);
+    this.broadcastState(room);
     return OK;
   }
 
-  join(session, { code, testAck }) {
+  join(session, { code, testAck }, claimedSeat = null) {
     const norm = String(code).trim().toUpperCase();
     const room = norm.length === ROOM_CODE_LEN ? this.rooms.get(norm) : undefined;
     if (!room) return fail(ERR.ROOM_NOT_FOUND);
@@ -1179,26 +1088,27 @@ export class Lobby {
     const cur = this.roomOf(session);
     // idempotent for members; a spectator of this room goes on below: it may take a free player seat (header)
     if (cur === room && !room.spectatorOf(session.playerId)) { this.sendState(room, session); return OK; }
-    // Internal recovery rooms allow a teammate with just the room code to replace a human placeholder.
-    const waiting = room.recoveryByCode() ? room.recoveryPlaceholders() : [];
-    const returning = waiting.find(s => s.name === session.name) ?? waiting[0];
-    if (room.recovery && !returning) return this.spectate(session, { code: norm, testAck });
-    if (cur !== room && room.fourBots()) return this.spectate(session, { code: norm, testAck });
+    const returning = claimedSeat ?? (room.recovery && recoverySeat(room, session.name));
+    if (returning == null && (room.recovery || (cur !== room && room.fourBots()))) {
+      return this.spectate(session, { code: norm, testAck });
+    }
     if (cur && cur.match) return fail(ERR.ROOM_STARTED, 'leave your running match first');
     if (room.match) return fail(ERR.ROOM_STARTED);
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
-    const idx = returning?.seat ?? room.freeSeat();
+    const idx = returning ?? room.freeSeat();
     if (idx < 0) return fail(ERR.ROOM_FULL);
     // a human takes a player seat: the version vote is void (header "Official versions") — before the seat is taken, so
     // its toast reaches the members who saw the vote (a spectator sitting down too), never a joiner who did not
     if (room.versionVote) this.voidVersionVote(room, 'members');
     if (cur === room) {
+      // An in-place role switch keeps the member's AI registrations and never empties the room.
       this.clearGrace(session.playerId);
       this.dropReplay(room, session.playerId);
       room.spectators = room.spectators.filter(s => s.playerId !== session.playerId);
     } else if (cur) this.removeMember(cur, session.playerId);
     room.seats[idx] = this.humanSeat(idx, session, room);
     room.observerHosted = false;
+    room.botConfig.clearSeat(idx);
     session.roomCode = room.code;
     session.notice = null;
     session.pendingResult = null;
@@ -1215,7 +1125,7 @@ export class Lobby {
   }
 
   /**
-   * room.spectate: an observer slot in a co-op room, in its lobby or during its match (header). In a
+   * room.spectate: watch a co-op room in its lobby or during a match. In a
    * running match the match registers the spectator and resends what it may see (Match.addSpectator).
    */
   spectate(session, { code, testAck }) {
@@ -1232,7 +1142,7 @@ export class Lobby {
     if (cur && cur.match) return fail(ERR.ROOM_STARTED, 'leave your running match first');
     // A player who left this room's running match keeps a departed seat until it ends (roomOf no longer finds the
     // room). Joining as a spectator too would be both: Match refuses to watch a player, roomOf drops the session's
-    // room, and every retry would push another entry until the spectator seats are full.
+    // room, and every retry would push another entry.
     if (room.seatOf(session.playerId) || room.spectatorOf(session.playerId)) return fail(ERR.ROOM_STARTED, 'you left this match');
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
     if (cur) this.removeMember(cur, session.playerId);
@@ -1247,16 +1157,14 @@ export class Lobby {
 
   /** Change roles before a match without leaving the room or discarding the session's loadout. */
   becomeSpectator(room, session) {
-    if (room.recovery) return fail(ERR.BAD_TARGET);
     if (room.match) return fail(ERR.ROOM_STARTED);
+    if (room.recovery) return fail(ERR.BAD_TARGET);
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
     const seat = room.seatOf(session.playerId);
     if (!seat || seat.left || seat.isBot) return fail(ERR.NOT_IN_ROOM);
     this.clearGrace(session.playerId);
     this.dropReplay(room, session.playerId);
     room.seats[seat.seat] = null;
-    const hasSeatedSuccessor = room.activeHumans().some(s => s.connected);
-    if (!hasSeatedSuccessor) room.observerHosted = true;
     room.spectators.push({
       playerId: session.playerId, name: session.name, connected: session.connected,
       // Keep the content report so settingsCs still stamps a needsContent room's cs while they watch.
@@ -1266,8 +1174,10 @@ export class Lobby {
     session.pendingResult = null;
     // Freeing a player seat invalidates the version vote, including when its host stays as a spectator.
     if (room.versionVote) this.voidVersionVote(room, 'members');
-    const currentHost = room.seatOf(room.hostId) || room.spectatorOf(room.hostId);
-    if (room.hostId === session.playerId ? hasSeatedSuccessor : !currentHost?.connected) this.migrateHost(room);
+    const canPass = room.activeHumans().some(s => s.connected);
+    if (!canPass) room.observerHosted = true;
+    const host = room.seatOf(room.hostId) ?? room.spectatorOf(room.hostId);
+    if (!host?.connected || (canPass && room.hostId === session.playerId)) this.migrateHost(room);
     this.broadcastState(room);
     return OK;
   }
@@ -1277,7 +1187,7 @@ export class Lobby {
     const room = this.roomOf(session);
     if (!room) return fail(ERR.NOT_IN_ROOM);
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
-    if (playerId === session.playerId) return fail(ERR.BAD_TARGET);
+    if (session.playerId === playerId) return fail(ERR.BAD_TARGET);
     if (!room.spectatorOf(playerId)) return fail(ERR.BAD_TARGET, 'not a spectator of this room');
     const target = this.registry.byId(playerId);
     const wasHere = !!target && target.roomCode === room.code;
@@ -1906,8 +1816,7 @@ export class Lobby {
     const target = room.seats[seat];
     if (!target || !target.isBot) return fail(ERR.BAD_TARGET, 'seat does not hold an AI');
     room.seats[seat] = null;
-    room.botConfig.assignments.delete(seat);
-    delete room.botConfig.strategies[seat];
+    room.botConfig.clearSeat(seat);
     this.broadcastState(room);
     return OK;
   }
@@ -1942,16 +1851,9 @@ export class Lobby {
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (room.match) return fail(ERR.ROOM_STARTED);
     if (room.versionVote) return fail(ERR.VERSION_VOTE);
-    if (room.recovery) {
-      const save = room.recovery;
-      if (room.modded || room.version !== save.version || room.difficulty !== save.difficulty
-        || room.modeId !== save.modeId || (room.content?.cs ?? null) !== save.cs
-        || room.seats.filter(Boolean).length !== save.seats.length
-        || save.seats.some(s => !room.seats[s.seat] || (s.isBot && !room.seats[s.seat].isBot)
-          || (!s.isBot && room.botConfig.assignments.has(s.seat)))) return fail(ERR.BAD_TARGET);
-    }
+    if (!validRecoveryStart(room)) return fail(ERR.BAD_TARGET);
     const humans = room.activeHumans();
-    if (room.content?.trusted && humans.some(s => s.consentCs !== room.content.cs)) return fail(ERR.PLUGIN_CONSENT);
+    if (room.content?.trusted && (!humans.length || humans.some(s => s.consentCs !== room.content.cs))) return fail(ERR.PLUGIN_CONSENT);
     for (const s of humans) {
       if (s.playerId !== room.hostId && (!s.connected || !s.ready)) return fail(ERR.NOT_READY);
     }
@@ -2291,6 +2193,8 @@ export class Lobby {
     if (versions) info.versions = versions;
     // Omitted when the switch is off, so a welcome from a normal server stays identical.
     if (this.testEnabled === true) info.testMode = true;
+    // Omitted at the default (2), so a welcome from a normal server stays identical; the client falls back to
+    // MAX_SPECTATORS. A welcomeInfo() call with no lobby options (a catalogue probe) has none.
     const seats = this.opts?.maxSpectators;
     if (seats != null && seats !== MAX_SPECTATORS) info.maxSpectators = seats;
     return info;
@@ -2334,22 +2238,13 @@ export class Lobby {
     });
     // lastPublic / results: the latest m.public broadcast and the m.result frames (encoded), kept for the replay.
     const ctx = { live: true, ended: false, disposed: false, match: null, lastPublic: null, sharedResult: null, results: new Map() };
-    let seed;
+    let seed = 0;
     try { seed = this.seedFn() >>> 0; } catch { seed = randomInt(2 ** 32); }
     const modded = room.modded;
     try {
-      if (!modded && !room.test && !room.content?.plugins?.length && this.MatchClass === DefaultMatch) {
-        if (versioned && this.journalSink) ctx.archive = [];
-        ctx.recovery = recoveryWriter(room, seats, (id, msg) => {
-          if (ctx.live && room.matchCtx === ctx) this.sendToPlayer(room, id, {
-            ...msg, code: room.code, matchNo: room.matchCount, version: room.version,
-            ...(ctx.match?.journal?.startedAt && { startedAt: ctx.match.journal.startedAt }),
-          });
-        }, this.log);
-      }
       const opts = {
-        ...(ctx.recovery && { saveRound: ctx.recovery.save }),
-        ...(room.recovery && { resumeBytes: room.recovery.bytes, resumeBoundary: room.recovery.boundary }),
+        ...room.botConfig.matchOptions(room),
+        ...(!room.test && this.MatchClass === DefaultMatch && openRoomArchive(this, room, ctx, seats, versioned)),
         roomCode: room.code,
         mode: room.mode,
         difficulty: room.difficulty,
@@ -2359,16 +2254,15 @@ export class Lobby {
         // 「AI 队友最后选择」 (GitHub #338): fixed for the match
         aiPicksLast: room.mode !== 'solo' && room.aiPicksLast === true,
         seats,
-        ...matchAiOptions(room),
         // the spectator seats (header): watched like eliminated players, never players
         spectators: room.spectators.map((s) => s.playerId),
         // the room's host: the current executor of a delegated bot layout rehearsal (DESIGN §14; setHost follows a
         // migration while the match runs)
         hostId: room.hostId,
         // only a room created as a test room; a normal match opts object does not grow a test key
-        ...(room.test === true ? { test: true } : { liveRoom: true, playerDecisionTimeScale: this.opts.playerDecisionTimeScale }),
+        ...(room.test === true ? { test: true } : {}),
         seed,
-        // The room's match number for logs, test replays and client strategy state.
+        // the room's match number: with the seed it keeps battleIds unique across the room's matches (DESIGN §14)
         matchNo: room.matchCount + 1,
         // the room's content hash (header "Content identity"): copied into every BattleSpec; its visual set too (a
         // replay names the art), and with gameplay plugins a b.result must name the room's cs (header "Gameplay plugins")
@@ -2391,7 +2285,6 @@ export class Lobby {
         ...(!modded && !versioned && this.simPool ? { simPool: this.simPool } : {}),
         send: (playerId, msg, encoded) => (ctx.live ? this.matchSend(room, ctx, playerId, msg, encoded) : false),
         broadcast: (msg, encoded) => { if (ctx.live) this.matchBroadcast(room, ctx, msg, encoded); },
-        ...(this.journalSink && { publishJournal: snapshot => this.journalSink({ ...snapshot, roomCode: room.code }) }),
         onEnd: (summary) => this.onMatchEnd(room, ctx, summary),
       };
       // a room with gameplay plugins plays in its content set's match host, a room of another official version in that
@@ -2408,6 +2301,7 @@ export class Lobby {
       this.log.info(`[lobby] ${room.code} match #${room.matchCount} starting (${room.mode}/${room.difficulty}, ${seats.length} seats, seed ${seed}${room.test ? ', test' : ''}${modded ? `, content ${room.content.cs.slice(0, 8)}${match.hosted ? ' in its match host' : ''}` : ''}${versioned ? `, version ${room.version}${match.hosted ? ' in its match host' : ''}` : ''})`);
       this.broadcastState(room);
       match.start();
+      if (room.onlyBots()) room.observerHosted = true;
       room.recovery = null;
     } catch (e) {
       this.log.error(`[lobby] ${room.code} match failed to start`, e);
@@ -2427,14 +2321,7 @@ export class Lobby {
   onMatchEnd(room, ctx, summary) {
     if (ctx.ended || !ctx.live || room.matchCtx !== ctx || room.disposed) return;
     ctx.ended = true;
-    ctx.recovery?.close();
-    if (ctx.recovery && /^version-/.test(summary?.reason)) {
-      this.broadcastRoom(room, { t: 'm.archive', reason: summary.reason });
-      if (ctx.archive?.length) {
-        const { log } = mergeArchive([...ctx.archive, { reason: summary.reason }]);
-        if (log) this.journalSink?.({ ...log, roomCode: room.code });
-      }
-    }
+    ctx.archive?.close(summary?.reason);
     room.lastSummary = summary ?? null;
     resetAiTakeover(room);
     room.match = null;
@@ -2454,7 +2341,7 @@ export class Lobby {
       if (!s.connected) this.startGrace(room, s);
     }
     for (const s of room.spectators) if (!s.connected) this.startGrace(room, s);
-    const host = room.hostId && (room.seatOf(room.hostId) || room.spectatorOf(room.hostId));
+    const host = room.seatOf(room.hostId) ?? room.spectatorOf(room.hostId);
     if (!host || host.isBot || host.left) this.migrateHost(room);
     if (!room.hasPeople()) this.disposeRoom(room, 'empty');
     else {
@@ -2471,16 +2358,13 @@ export class Lobby {
       if (data != null) ctx.results.set(playerId, data);
     }
     const sent = this.sendToPlayer(room, playerId, msg, encoded);
-    if (msg.t === 'm.archive') ctx.recovery?.resend(playerId);
+    if (msg?.t === 'm.archive') ctx.archive?.resend(playerId);
     return sent;
   }
 
   /** Match broadcast; the latest m.public and a broadcast m.result are also kept for the replay. */
   matchBroadcast(room, ctx, msg, encoded = null) {
-    if (ctx.archive && msg.t === 'm.archive' && msg.log?.schema === 'stronghold-match-operations-v2') {
-      ctx.archive.push({ log: msg.log });
-      if (ctx.archive.length >= 64) ctx.archive = [{ log: mergeArchive(ctx.archive).log }];
-    }
+    if (msg.t === 'm.archive') ctx.archive?.record(msg.log);
     if (msg.t === 'm.public') afterReconcile(this, room, reconcileAiTakeover(this, room));
     const data = this.broadcastRoom(room, msg, encoded);
     if (data == null) return;
@@ -2542,7 +2426,7 @@ export class Lobby {
     this.runResync(session, !coalesce);
   }
 
-  /** @param {import('./net.js').Session} session @param {boolean} [resumed] A fresh socket resumed the session. */
+  /** @param {import('./net.js').Session} session */
   runResync(session, resumed = false) {
     if (!session.connected || this.registry.byId(session.playerId) !== session) return;
     const room = this.roomOf(session);
@@ -2559,6 +2443,7 @@ export class Lobby {
     if (!room) return;
     session.resyncAt = this.now();
     if (room.match) {
+      // Only an actual socket replacement rotates a pending AI request. A delta resync keeps the original ID.
       this.callMatch(room, room.spectatorOf(session.playerId) ? 'addSpectator' : 'onReconnect', session.playerId, resumed);
       return;
     }
@@ -2617,8 +2502,9 @@ export class Lobby {
       this.removeMember(room, session.playerId);
       return OK;
     }
-    // a spectator only watches (header): nothing else of it ever reaches the match
-    if (!['g.watch', 'g.spectatorReady', 'g.botOpsExport', 'g.aiAction'].includes(msg.t) && !(room.test && msg.t === 'g.test') && room.spectatorOf(session.playerId)) return fail(ERR.SPECTATOR);
+    // The match independently authenticates each decision ID and the current round's controllers.
+    if (room.spectatorOf(session.playerId) && !['g.watch', 'g.botOpsExport', 'g.spectatorReady', 'g.aiAction'].includes(msg.t)
+      && !(room.test && msg.t === 'g.test')) return fail(ERR.SPECTATOR);
     let res;
     try {
       res = room.match.handle(session.playerId, msg);
@@ -2661,7 +2547,7 @@ export class Lobby {
   disposeMatchCtx(ctx) {
     if (ctx.disposed) return;
     ctx.disposed = true;
-    ctx.recovery?.close();
+    if (!ctx.ended) ctx.archive?.close();
     ctx.live = false;
     try { ctx.match?.dispose?.(); } catch (e) { this.log.error('[lobby] match.dispose threw', e); }
   }
@@ -2736,8 +2622,7 @@ export class Lobby {
     if (session && session.roomCode === room.code) session.roomCode = null;
     this.clearGrace(playerId);
     this.dropReplay(room, playerId);
-    room.botConfig.packages.delete(playerId);
-    for (const [seat, assignment] of room.botConfig.assignments) if (assignment.playerId === playerId) room.botConfig.assignments.delete(seat);
+    room.botConfig.removeMember(playerId);
     if (this.freeSpectatorSeat(room, playerId)) return;
     const seat = room.seatOf(playerId);
     if (!seat || seat.isBot || seat.left || room.disposed) return;
@@ -2747,7 +2632,7 @@ export class Lobby {
       seat.ready = false;
       this.callMatch(room, 'onLeave', playerId);
     } else {
-      room.seats[seat.seat] = room.recovery && room.mode === 'coop' ? this.recoveryBot(seat.seat) : null;
+      room.seats[seat.seat] = room.recovery && room.mode === 'coop' ? standIn(seat.seat) : null;
       // a player seat freed: the version vote is void (header "Official versions")
       if (room.versionVote) this.voidVersionVote(room, 'members');
     }
@@ -2758,8 +2643,8 @@ export class Lobby {
   }
 
   /**
-   * Remove the viewer from the match. In observer-hosted rooms, reconcile the host and room lifetime.
-   * @returns {boolean} true when it was a spectator membership
+   * Free a viewer and, in an observer-hosted room, reconcile the host and room lifetime.
+   * @returns {boolean} true when it was a spectator seat
    */
   freeSpectatorSeat(room, playerId) {
     const i = room.spectators.findIndex((s) => s.playerId === playerId);
@@ -2773,11 +2658,12 @@ export class Lobby {
     return true;
   }
 
-  /** Lowest-seat connected human becomes host (else lowest-seat human, else null). */
+  /** Prefer a connected player. An observer-hosted lobby can also pass control to a viewer. */
   migrateHost(room) {
     const humans = room.activeHumans();
-    const watchers = room.onlyBots() || !room.match && room.observerHosted ? room.spectators : [];
-    const pick = humans.find(s => s.connected) || watchers.find(s => s.connected) || humans[0] || watchers[0] || null;
+    const viewers = room.hostCandidates();
+    const pick = humans.find(s => s.connected) || viewers.find(s => s.connected) || humans[0] || viewers[0] || null;
+    if (viewers.includes(pick)) room.observerHosted = true;
     const prev = room.hostId;
     room.hostId = pick ? pick.playerId : null;
     if (pick && prev !== pick.playerId) this.log.info(`[lobby] ${room.code} host → ${pick.name}`);

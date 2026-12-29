@@ -75,8 +75,7 @@ describe('hub lobby (real server, headless Chrome)', { skip: !ENABLED && 'set SP
   async function open({ w = 1920, h = 1080, touch = false, lang = null, textSize = null, version = null, settings = null } = {}) {
     const ctx = await browser.createBrowserContext();
     const page = await ctx.newPage();
-    // The upright desktop test uses a narrow window on a landscape monitor. A portrait touch device shows the rotate hint.
-    await page.setViewport({ width: w, height: h, hasTouch: touch, isMobile: touch, isLandscape: !touch && w < h, deviceScaleFactor: 1 });
+    await page.setViewport({ width: w, height: h, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1 });
     const problems = [];
     page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
     page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));

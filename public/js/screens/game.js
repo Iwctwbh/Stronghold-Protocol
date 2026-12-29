@@ -81,6 +81,8 @@ import { AiTakeoverPanel } from '../ui/aiTakeover.js';
 // player — no shop, no ready, no emotes (▸ [ASSUMED] off), the server auto-observes the first field of every battle, a
 // team row → 前往查看 any player; in 休整期 / 机变 / round start it is shown the first player's board by itself (once per
 // phase). Its pill reads 观战中, never "你已被淘汰"; its exit only leaves the seat (ui/matchChrome.js ExitModal).
+// AI rooms allow an observer to switch fields in one tap. Only an all-AI round's designated observers also get
+// the native ready toggle, wired to g.spectatorReady while that round's gate is open.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
 import { PHASE, GEO } from '../../../shared/constants.js';
@@ -142,6 +144,8 @@ import {
   mergeTarget, mergeProgress, modeOffBonds, readyFundsPrompt, readyCommandPrompt, readyOverflowPrompt, readyPrompt, readyShopFold, ownerBandId, ownDiyRecord, ownStandIn, roundStartReplay, heldDraftPub,
 } from '../ui/gameLogic.js';
 import { toast, toastError } from '../ui/toasts.js';
+import { spectatorReadyGate } from '../ui/gameLogic/phases.js';
+import { AiJournalPanel, JournalControls } from '../ui/operationJournal.js';
 import { LoadoutButton } from './loadout.js';
 import { BriefingScreen } from './briefing.js';
 import { BandDraftScreen } from './bandDraft.js';
@@ -150,7 +154,6 @@ import { ResultScreen } from './settle.js';
 import { ProtocolBoot, preloadBootArt, bootArtReady, BOOT_LEAVE_MS } from '../ui/protocolBoot.js';
 import { RegulationBoot, regBootFamily, BOOT_LOADING_MS, BOOT_FLY_MS } from '../ui/regulationBoot.js';
 import { net } from '../net.js';
-import { AiJournalPanel, JournalControls, downloadJournal } from '../ui/operationJournal.js';
 import { store, useStore, shallowEqual, serverNow, isSpectating } from '../store.js';
 import { battleRunner } from '../battle/runner.js';
 import '../ui/pluginFrame.js';
@@ -201,7 +204,6 @@ export const BOOT_MIN_MS = 2300;
 export function GameScreen() {
   const pub = useStore((s) => s.match.public);
   const hasResult = useStore((s) => !!s.match.result);
-  useEffect(() => net.on('m.botOpsExport', ({ log }) => downloadJournal(log)), []);
   const ended = useStore((s) => !!s.room && !s.room.inMatch && !!s.match.public);
   const away = useStore((s) => s.away, Object.is, awayStore);
   const autoplay = useStore((s) => !!(Array.isArray(s.match.public?.players) && s.match.public.players.find((p) => p && p.playerId === s.me.playerId)?.autoplay));
@@ -1311,17 +1313,17 @@ function MatchScreen() {
   // 「本局不再提醒」 box mutes that reason for the rest of this match (this screen's life: a new match mounts it anew).
   const askingReady = useRef(false);
   const commandAskMuted = useRef(false);
-  const observerReadyPending = useRef(false);
+  const confirmingRound = useRef(false);
   const toggleReady = useCallback(async (r) => {
     const L = live.current;
     if (L.spectator) {
-      const gate = L.pub?.roundReady;
-      if (observerReadyPending.current || L.pub?.phase !== PHASE.PREP || !gate || gate.round !== L.pub.round || !gate.controllers.includes(L.myId)) return;
-      observerReadyPending.current = true;
+      const gate = spectatorReadyGate(L.pub, L.myId);
+      if (!gate || confirmingRound.current || gate.ready === r) return;
+      confirmingRound.current = true;
       setReadyBusy(true);
       try { await net.request('g.spectatorReady', { round: gate.round, on: r }); }
       catch (error) { toastError(error); }
-      finally { observerReadyPending.current = false; setReadyBusy(false); }
+      finally { confirmingRound.current = false; setReadyBusy(false); }
       return;
     }
     const me = Array.isArray(L.pub?.players) ? L.pub.players.find((p) => p && p.playerId === L.myId) : null;
@@ -1663,8 +1665,8 @@ function MatchScreen() {
     const screen = hudElRef.current?.parentElement;
     if (!screen) return undefined;
     const onDown = (e) => {
-      // Keep the relocated Export button under the pointer until the click arrives.
-      if (live.current.detail && e.target?.closest?.('.gm--prep.has-left-detail .gm-journal-control--corner')) return;
+      // Keep the export target stationary until the pointer is released.
+      if (live.current.detail && e.target?.closest?.('.gm-journal-control--corner')) return;
       if (!live.current.detail || e.target?.closest?.('.dpanel, .bpop, .bslot, .dbond')) return;
       if (e.target?.closest?.('.gm__field') && !closesOnFieldPress(live.current.detail)) return;
       setDetail(null);
@@ -1863,10 +1865,10 @@ function MatchScreen() {
       // dialogs / the guide / the theme screen (更换主题, §37.404) own the keyboard; behind the 本局信息 / 敌方情报 drawer
       // only Esc (closing it) acts
       if (shortcutBlocked(act, { modal: !!document.querySelector('.modal, .guide, .tscr'), drawer: !!L.drawer })) return;
-      // An AI-only room's designated spectators own their confirmation even while viewing another board.
-      if (act === 'ready' && L.spectator && L.pub?.phase === PHASE.PREP && L.pub.roundReady?.controllers.includes(L.myId)) {
+      const gate = act === 'ready' && L.spectator && spectatorReadyGate(L.pub, L.myId);
+      if (gate) {
         e.preventDefault();
-        toggleReady(!L.pub.roundReady.ready.includes(L.myId));
+        toggleReady(!gate.ready);
         return;
       }
       // Spectating, eliminated, watching another board, or AI 托管: prep shortcuts do nothing. Esc still closes,
@@ -1989,7 +1991,6 @@ function MatchScreen() {
   const watchedFid = watchingOther ? watching : (cc && combat && !alive && battleState && battleState.watch && battleState.kind === 'normal' ? battleState.fieldId : null);
   // the ‹ › pill: on the 联防 / 最终攻势 field on screen — also one watched with 前往查看 (a leaker, an eliminated spectator)
   const layers = cc && combat && field && field.local && (!watchingOther || field.fieldId === watching) ? cameraLayers(field, pub, myId) : [];
-  const sharedCamera = spectator && layers.length ? { sides: sidesOf(field), layer } : null;
   const progress = cc && phase === PHASE.COMBAT ? teammateProgress(pub, myId) : null;
   // the bond strip follows the player on screen (DESIGN §20.15, ui/watchBonds.js): a teammate's board / battle (前往查看,
   // an eliminated player's auto-observed field) → their bonds; a 联防 / 最终攻势 field → the player on the ‹ › half (全景:
@@ -2007,15 +2008,14 @@ function MatchScreen() {
   // the observing pill names the player whose bonds the strip shows (the same teammate as the strip's "👁 name" tag)
   const observingName = cc && combat && watchedFid ? (!strip.self && stripFid === watchedFid ? strip.name : (players.find((p) => p.fieldId === watchedFid || ownFieldId(p.playerId) === watchedFid)?.name || t('队友'))) : null;
   const watchedP = watchingOther ? (players.find((p) => p.playerId !== myId && (watching === ownFieldId(p.playerId) || (watching === p.fieldId && String(watching).startsWith('n:')))) || null) : null;
-  const showWatchedBoard = watchingOther && !combat;
   const watchedName = watchingOther ? (watchedP?.name || players.find((p) => watching === p.fieldId)?.name || t('队友')) : null;
   const stripBonds = strip.bonds;
-  // Keep the panel's dragged position across scouts. The local battle clock and HUD snapshots need no journal work.
-  const journalBot = strip.self ? null : players.find((p) => p.isBot && p.playerId === strip.ownerId);
-  const journalView = journalBot ? pub : null;
-  const journalPanel = useMemo(() => html`<${AiJournalPanel} bot=${journalBot} bots=${journalView?.players} journal=${journalView?.botOps}
-    onSelect=${watchPlayer} clockStyle=${cdFootStyle} phase=${journalView?.phase} />`, [journalBot, journalView, watchPlayer, cdFoot, lang]);
-  const journalControls = useMemo(() => html`<${JournalControls} />`, [lang]);
+  // Read the same seat as the native bond strip, including the selected half of a shared battle.
+  const aiSpectator = spectator && players.some((p) => p.isBot);
+  const sharedCamera = aiSpectator && layers.length ? { sides: sidesOf(field), layer } : null;
+  const journalSeat = !strip.self && pub?.botOps ? players.find((p) => p.isBot && p.playerId === strip.ownerId) : null;
+  const journal = useMemo(() => html`<${AiJournalPanel} bot=${journalSeat} bots=${pub?.players} journal=${pub?.botOps}
+    onSelect=${watchPlayer} phase=${phase} />`, [journalSeat, pub, watchPlayer, phase, lang]);
   // a popup opened from the strip or from 本局信息 closes when the strip changes hands (another teammate scouted /
   // a ‹ › half / back to the own bonds); one opened from a card's chip keeps its unit owner
   const stripOwnerRef = useRef(strip.ownerId);
@@ -2137,12 +2137,12 @@ function MatchScreen() {
     bonds: data.list('bonds'), chess: (id) => data.lookup('chess', id), mode: getMode(pub?.modeId),
   }) : null;
 
-  return html`<div class=${cx('screen', 'gm', `gm--${mode}`, regView && 'gm--reg', isBossPhase(phase) && 'is-boss', drag && 'is-dragging', barCollapsed && 'is-collapsed', deployPartial && 'is-deploy-partial', (sp || hasPersonalChoice || offerBlocksPrep(pub?.offers)) && 'has-sp', sp && 'has-spdraft', pen && 'is-pen', readyWhy && 'has-readywhy', resolved && dSide === 'left' && 'has-left-detail')}
+  return html`<div class=${cx('screen', 'gm', `gm--${mode}`, regView && 'gm--reg', isBossPhase(phase) && 'is-boss', drag && 'is-dragging', barCollapsed && 'is-collapsed', deployPartial && 'is-deploy-partial', (sp || hasPersonalChoice || offerBlocksPrep(pub?.offers)) && 'has-sp', sp && 'has-spdraft', pen && 'is-pen', readyWhy && 'has-readywhy')}
       data-camera=${pen ? 'pen' : camKind}>
     <div class="gm__field" ref=${hostRef} onContextMenu=${(e) => e.preventDefault()}></div>
     ${viewKind === 'loading' ? html`<div class="gm__loading"><${Spinner} label="LOADING FIELD" /></div>` : null}
     <div class="gm__vignette" aria-hidden="true"></div>
-    ${journalPanel}
+    ${journal}
     ${tempNotice ? html`<${TempRowNotice} equipHand=${equipHand} view=${view} count=${temp.count} items=${temp.items} label=${!drag && !facing}
       ready=${phase === PHASE.PREP && !!priv?.ready} />` : null}
     ${showPrep && view && viewKind !== 'loading' && priv && !pen ? html`<${StandInTags} view=${view} priv=${priv} getChess=${gd.chess} backups=${gd.backups} diyData=${{ chess: data.get('chess'), backups: data.get('backups') }} />` : null}
@@ -2183,12 +2183,13 @@ function MatchScreen() {
           const id = flyOpChessId(u);
           if (id) setDetail({ kind: 'chess', id, foreign: p?.playerId !== myId, owner: p?.playerId ?? null, tap: ++cardTap.current });
         }}
-        observe=${cc ? { canObserve: (p) => observeTarget(p, pub, myId, { observing: watchingOther, ownDone: localDone, liveWatch: playerSettings.watchDuringBattle === true }), observing: watchingOther, direct: spectator, sharedCamera, onBack: backHome } : null}
+        observe=${cc ? { canObserve: (p) => observeTarget(p, pub, myId, { observing: watchingOther, ownDone: localDone, liveWatch: playerSettings.watchDuringBattle === true }), observing: watchingOther,
+          direct: aiSpectator, sharedCamera, onBack: backHome } : null}
         badges=${teamBadges} />
 
       <div class="gm__effects"><${EffectsList} effects=${viewedEffects} command=${showPrep && priv?.command && !spectator ? html`<${BandCommand} command=${priv.command} priv=${priv} view=${view} editable=${editable} />` : null} /></div>
 
-      ${showWatchedBoard ? html`<div class="gm__watching" role="status" title=${spectator ? t('观战中 · 点击左侧成员头像切换查看') : undefined}>
+      ${watchingOther && !combat ? html`<div class="gm__watching" role="status" title=${aiSpectator ? t('观战中 · 点击左侧成员头像切换查看') : undefined}>
         <${GIcon} name="eye" /><span>${tParts('正在查看 {name} 的阵地（只读）', { name: html`<b>${watchedName}</b>` })}</span>
         ${spectator ? null : html`<${Button} size="sm" variant="primary" icon="back" onClick=${() => watchPlayer({ playerId: myId })}>${t('返回自己')}<//>`}
       </div>` : null}
@@ -2223,7 +2224,7 @@ function MatchScreen() {
         spectating=${!alive} spectator=${spectator} onWatch=${watchField}
         client=${cc ? { progress, observing: observingName ? { name: observingName } : null, onBack: alive ? backHome : null, layers, layer, onLayer: setLayer } : null} />` : null}
 
-      ${showDeadPill(alive, phase) && (!spectator || !showWatchedBoard) ? (spectator
+      ${showDeadPill(alive, phase) && !(aiSpectator && watchingOther && !combat) ? (spectator
         ? html`<div class="gm__dead gm__dead--spectator" role="status"><${GIcon} name="eye" />${t('观战中 · 点击左侧成员头像切换查看')}</div>`
         : html`<div class="gm__dead" role="status"><${Icon} name="close" />${t('你已被淘汰 · 可继续观战队友')}</div>`) : null}
 
@@ -2251,7 +2252,7 @@ function MatchScreen() {
         <button type="button" class="gm__gear" aria-label=${t('设置')} title=${t('设置')} onClick=${() => setSettingsOpen(true)}><${GIcon} name="gear" /></button>
         <button type="button" class="gm__gear gm__guide" aria-label=${t('玩法说明')} title=${t('玩法说明')} onClick=${() => openGuide(0)}><${Icon} name="book" /></button>
         <${FullscreenButton} class="gm__gear gm__fs" />
-        ${journalControls}
+        <${JournalControls} detail=${!!resolved && dSide === 'left'} />
       </div>
 
       ${drawer ? html`<${EnemyDrawer} tab=${drawer} onTab=${setDrawer} pub=${pub} priv=${priv} onClose=${() => setDrawer(null)}

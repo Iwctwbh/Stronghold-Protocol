@@ -36,6 +36,7 @@ import { uiUrl } from './assetUrls.js';
 import { reducedMotion } from './device.js';
 import { serverNow } from '../store.js';
 import { isCombatPhase, isBossPhase, prepCapsuleLabel, bossFrac, bossPctText, fmtNum, shopBlockReason } from './gameLogic.js';
+import { spectatorReadyGate } from './gameLogic/phases.js';
 import { overtimeState, overtimeDrainPerSec, remainAt } from './matchStatus.js';
 import { hotkeyLabelOf, useSettings, settingsStore } from './settings.js';
 import { usePrefabPack } from './prefab/view.js';
@@ -60,7 +61,7 @@ const cx = (...p) => p.flat().filter(Boolean).join(' ');
  * 观战席 capsule of the in-match top bar (GitHub #120, PR #120 by @salt-fishes; the spectator seats of community report #26):
  * the room's spectators, which the room screen lists in a strip but the game screen — the route after 开始 — used to hide
  * completely, so a spectator could only be removed before the match or after it. A small eye + the count beside the latency;
- * a tap opens the roster, with the host's ✕ on every row (room.removeSpectator: the server takes it at any time; the removed
+ * a tap opens the roster, with the host's ✕ on every other row (room.removeSpectator: the server takes it at any time; the removed
  * seat gets room.closed {kicked} and no more frames). Renders nothing while no spectator seat is taken.
  * @param {{ spectators: any[]|null, myId: any, isHost: boolean, onRemove: ((playerId: any) => any)|null }} props
  */
@@ -86,7 +87,7 @@ export function SpectatorPill({ spectators, myId, isHost, onRemove }) {
           <${Icon} name=${s.connected === false ? 'wifiOff' : 'eye'} class="spec__ico" />
           <span class="spec__name">${s.name || t('博士')}</span>
           ${s.playerId === myId ? html`<span class="seat__you">${t('你')}</span>` : null}
-          ${isHost && onRemove ? html`<${Button} variant="ghost" size="sm" square=${true} icon="close" loading=${busy === s.playerId} data-testid="spectator-remove"
+          ${isHost && onRemove && s.playerId !== myId ? html`<${Button} variant="ghost" size="sm" square=${true} icon="close" loading=${busy === s.playerId} data-testid="spectator-remove"
             onClick=${() => remove(s.playerId)} aria-label=${t('移出观战者 {name}', { name: s.name || '' })} title=${t('移出该观战者')} />` : null}
         </li>`)}
       </ul>
@@ -365,16 +366,16 @@ export function tempReadyReason(priv, config = data.get('config')) {
 /**
  * Ready toggle (PREP only). Regulation overflow asks for confirmation; other seasons still block it.
  * A pending choice blocks Ready. The reason shows under it (not only on hover): "临时整备区 N 个单位待处理" (user playtest #3 item 3), "请先完成教鞭选择".
- * @param {{ priv:any, onToggle:(ready:boolean)=>void, busy?:boolean, readyCount?:number, total?:number, observerReady?:boolean|null }} props
+ * @param {{ priv:any, onToggle:(ready:boolean)=>void, busy?:boolean, readyCount?:number, total?:number }} props
  */
-export function ReadyToggle({ priv, onToggle, busy, readyCount, total, pack = null, corner = false, observerReady = null }) {
-  const ready = observerReady ?? !!priv?.ready;
+export function ReadyToggle({ priv, onToggle, busy, readyCount, total, pack = null, corner = false }) {
+  const ready = !!priv?.ready;
   const temp = tempInfo(priv);
   const choice = !!(priv?.personalChoice || priv?.commandDraft);
   const overflowWarning = tempReadyReason(priv);
   const overflowBlocks = data.get('config')?.version?.family !== 'regulation';
-  const reason = observerReady == null && !ready ? (choice ? shopBlockReason('ready', { config: data.get('config'), priv, editable: true }) : (overflowBlocks && overflowWarning) || shopBlockReason('ready', { config: data.get('config'), priv, editable: true })) : null;
-  const why = observerReady == null && !ready && (choice || temp.count > 0);
+  const reason = !ready ? (choice ? shopBlockReason('ready', { config: data.get('config'), priv, editable: true }) : (overflowBlocks && overflowWarning) || shopBlockReason('ready', { config: data.get('config'), priv, editable: true })) : null;
+  const why = !ready && (choice || temp.count > 0);
   // 规程 with an official pack: its panel_prep_ready face (ui/prefab/hud.js); the words stay for screen readers
   const face = pack && packHud(pack).ready;
   const btn = html`<button type="button" class=${cx('readybtn', 'tapx', ready && 'is-on', busy && 'is-busy', face && 'readybtn--pf')} disabled=${!!reason || busy}
@@ -512,12 +513,10 @@ export function TopBar({ pub, priv, conn, hud, total, drawer, onExit, onDrawer, 
   const pending = !boss && Number.isFinite(lp) && live && live.pending > 0 ? Math.min(lp, live.pending) : 0;
   const hidden = phase === PHASE.HIDDEN_CORE || (Number.isFinite(pub?.lastRound) && pub.round > pub.lastRound);
   const roundText = hidden ? '??' : pub?.round > 0 ? String(pub.round) : '--';
-  const gate = pub?.roundReady;
-  const roundReady = spectator && gate && gate.round === pub.round && gate.controllers.includes(myId) ? gate : null;
-  const observerReady = roundReady ? roundReady.ready.includes(myId) : null;
-  const showReady = phase === PHASE.PREP && (!!roundReady || (!spectator && priv?.alive !== false));
-  const count = roundReady?.ready.length ?? readyCount;
-  const countTotal = roundReady?.controllers.length ?? playerCount;
+  // This read-only gate supplies just the ready indicator. Spectators still have no m.private.
+  const gate = spectator ? spectatorReadyGate(pub, myId) : null;
+  const readyView = gate || priv;
+  const showReady = phase === PHASE.PREP && (spectator ? !!gate : priv?.alive !== false);
   // boss rounds: the overtime warning follows the clock (4 Hz while live; frozen while paused)
   const otLive = boss && Number(pub?.overtimeAt) > 0;
   useTicker(otLive && frozenAt == null ? 250 : 0);
@@ -536,8 +535,8 @@ export function TopBar({ pub, priv, conn, hud, total, drawer, onExit, onDrawer, 
   const pack = usePrefabPack(data.get('local')?.groups, settings?.uiTheme);
   const pf = packHud(pack);
   const pfRemain = pf.countdown ? (frozenSecs != null ? frozenSecs : secondsLeft(pub?.deadline)) : null;
-  // The untimed manual spectator gate uses the same ready holder as untimed solo prep.
-  const pfClock = pf.countdown && (pfRemain != null || (phase === PHASE.PREP && (!!roundReady || (playerCount ?? 1) <= 1)));
+  // The gate uses the same untimed prep art and button anchor as a solo match.
+  const pfClock = pf.countdown && (pfRemain != null || !!gate || (phase === PHASE.PREP && (playerCount ?? 1) <= 1));
   const corner = useMemo(() => (pf.countdown && pf.ready ? cornerOffset(pack) : null), [pack, pf.countdown, pf.ready]);
   useTicker(pf.countdown && frozenSecs == null && pfRemain != null ? 1000 : 0);
   const onLeft = () => (pen ? onPen(false) : onDrawer('info'));
@@ -600,16 +599,16 @@ export function TopBar({ pub, priv, conn, hud, total, drawer, onExit, onDrawer, 
       <div class=${cx('gtop__clock', pf.countdown && 'gtop__clock--pf')} style=${corner ? { '--pf-rx': corner.x, '--pf-ry': corner.y } : null}>
         ${pf.countdown
           ? (pfClock ? html`<div class="pfclock" role="timer" aria-label=${pfRemain == null ? t('无倒计时') : t('剩余{remain}秒', { remain: pfRemain })}>
-              <${RegCountdown} pack=${pack} remain=${pfRemain} total=${total ?? null} ready=${showReady && (observerReady ?? !!priv?.ready)} still=${!settings?.themeMotion} />
+              <${RegCountdown} pack=${pack} remain=${pfRemain} total=${total ?? null} ready=${showReady && !!readyView?.ready} still=${!settings?.themeMotion} />
             </div>` : null)
           : frozenSecs != null
             ? html`<${Countdown} seconds=${frozenSecs} total=${total ?? undefined} size="md" label="PAUSED" />`
             : html`<${Countdown} deadline=${pub?.deadline} total=${total ?? undefined} size="md" />`}
         ${pause && (pause.show || pause.paused) ? html`<${PauseButton} paused=${!!pause.paused} busy=${pause.busy} onToggle=${pause.onToggle} />` : null}
-        ${corner && pfClock && showReady ? html`<${ReadyToggle} priv=${priv} onToggle=${onReady} busy=${readyBusy} readyCount=${count} total=${countTotal} observerReady=${observerReady} pack=${pack} corner=${true} />` : null}
+        ${corner && pfClock && showReady ? html`<${ReadyToggle} priv=${readyView} onToggle=${onReady} busy=${readyBusy} readyCount=${gate?.count ?? readyCount} total=${gate?.total ?? playerCount} pack=${pack} corner=${true} />` : null}
       </div>
       <${OvertimeWarning} ot=${ot} />
-      ${showReady && !(corner && pfClock) ? html`<${ReadyToggle} priv=${priv} onToggle=${onReady} busy=${readyBusy} readyCount=${count} total=${countTotal} observerReady=${observerReady} pack=${pf.ready ? pack : null} />` : null}
+      ${showReady && !(corner && pfClock) ? html`<${ReadyToggle} priv=${readyView} onToggle=${onReady} busy=${readyBusy} readyCount=${gate?.count ?? readyCount} total=${gate?.total ?? playerCount} pack=${pf.ready ? pack : null} />` : null}
     </div>
   </header>`;
 }

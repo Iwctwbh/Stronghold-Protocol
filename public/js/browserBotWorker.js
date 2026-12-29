@@ -15,11 +15,12 @@ self.onmessage = async ({ data }) => {
       return;
     }
     const value = callback(globalThis.harden(data.observation), rules);
+    if (value !== null && (typeof value !== 'object' || typeof value.t !== 'string')) throw new Error('Invalid bot action');
     const json = JSON.stringify(value);
     if (!json || json.length > 8192) throw new Error('Invalid bot action');
     const action = JSON.parse(json);
     let placement;
-    if (action?.t === 'g.ready') {
+    if (action?.t === 'g.ready' && data.observation.context.kind === 'prep') {
       // Ignore malformed or throwing optional telemetry.
       try {
         const report = callback.placementDiagnostic?.();
@@ -36,6 +37,6 @@ self.onmessage = async ({ data }) => {
     try {
       message = String(error?.message ?? error).slice(0, 160);
     } catch { /* an unprintable thrown value is still an error */ }
-    self.postMessage({ error: true, message });
+    self.postMessage({ id: data.observation?.id, error: true, message: message || 'worker-error' });
   }
 };

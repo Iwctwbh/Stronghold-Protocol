@@ -447,7 +447,7 @@ function SettleTestMark({ res }) {
   return html`<span class="settle__test" data-testid="settle-test"><${TestMark} /> ${t('测试对局')}${Number.isInteger(res.testActions) ? html` · ${t('测试指令 {n} 次', { n: res.testActions })}` : null}</span>`;
 }
 
-function SelfPage({ r, res, raw, self, gd, prog, content, onNext, journal, version = null }) {
+function SelfPage({ r, res, raw, self, gd, prog, content, onNext, version = null }) {
   const cleared = rowCleared(raw, self, r.victory);
   const [leaving, setLeaving] = useState(false);
   const nextRef = useRef(null);
@@ -476,7 +476,7 @@ function SelfPage({ r, res, raw, self, gd, prog, content, onNext, journal, versi
       <${Target} lose=${!cleared} />
       <div class="sself__fx" aria-hidden="true"></div>
       <${Logo} />
-      ${journal}
+      ${res?.botOpsExport ? html`<${JournalControls} location="settlement" log=${res.botOpsExport} />` : null}
       <div class="sself__band">${self.bandId ? html`<${BandIcon} bandId=${self.bandId} size="lg" />` : html`<${PlayerAvatar} player=${self} self=${true} />`}<i aria-hidden="true"></i></div>
       <div class="sself__mode"><${ModePill} r=${r} /><${UnofficialMark} room=${content ? { content } : null} class="sself__modmark" /><${VersionTag} version=${version} class="sself__vertag" /><${SettleTestMark} res=${res} /></div>
       <${SettleTitle} class="sself__title">${cleared ? t('模拟完成') : t('模拟中断')}</${SettleTitle}>
@@ -554,7 +554,7 @@ function TeamCard({ p, i, gd, self, victory, raw }) {
   </article>`;
 }
 
-function TeamPage({ r, res, gd, myId, at: when, content, backLabel, onBack, onDetail, journal, version = null }) {
+function TeamPage({ r, res, gd, myId, at: when, content, backLabel, onBack, onDetail, detail, version = null }) {
   const rounds = useCountUp(r.roundsPassed, { ms: 900, delay: 450 });
   const backRef = useRef(null);
   const rawOf = (pid) => (Array.isArray(res?.players) ? res.players.find((x) => x && x.playerId === pid) : null) || null;
@@ -569,7 +569,7 @@ function TeamPage({ r, res, gd, myId, at: when, content, backLabel, onBack, onDe
     <div class="steam__bg" aria-hidden="true"><${Sprite} k=${`settle/settlemen_teamshow_${bg}`} /></div>
     <div class="settle__stage">
       <${Logo} />
-      ${journal}
+      ${res?.botOpsExport && !detail ? html`<${JournalControls} location="settlement" log=${res.botOpsExport} />` : null}
       <div class="steam__cards" style=${`--n:${r.players.length}`}>
         ${r.players.length ? r.players.map((p, i) => html`<${TeamCard} key=${p.playerId} p=${p} i=${i} gd=${gd} self=${p.playerId === myId} victory=${r.victory} raw=${rawOf(p.playerId)} />`)
           : html`<p class="steam__none">${t('暂无结算数据')}</p>`}
@@ -603,11 +603,10 @@ function TeamPage({ r, res, gd, myId, at: when, content, backLabel, onBack, onDe
  */
 export function SettleFlow({ res, pub = null, myId = null, content = null, backLabel, onBack, version = null }) {
   const gd = useGameData();
-  // Resumed matches have no local statistics record (main.js). Keep their simulated rewards
-  // out of the personal, alliance and detail views without changing the payload or its journal.
+  // Resume never records local rewards. Keep the original payload and its downloadable journal intact.
   const restored = res?.restored === true;
   const report = restored && Array.isArray(res.players)
-    ? { ...res, players: res.players.map(p => p && { ...p, reward: 0, trophies: 0 }) } : res;
+    ? { ...res, players: res.players.map((p) => p && { ...p, reward: 0, trophies: 0 }) } : res;
   const r = normalizeResult(report, pub);
   const self = r.players.find((p) => p.playerId === myId) || null;
   const rawSelf = self && Array.isArray(res?.players) ? res.players.find((x) => x && x.playerId === myId) || null : null;
@@ -629,11 +628,10 @@ export function SettleFlow({ res, pub = null, myId = null, content = null, backL
   const rootRef = useRef(null);
   useStageFit(rootRef);
   const lose = self ? !rowCleared(rawSelf, self, r.victory) : !r.victory;
-  const journal = !detail && res?.botOpsExport ? html`<${JournalControls} location="settlement" log=${res.botOpsExport} />` : null;
   return html`<div ref=${rootRef} class=${cx('screen', 'result', 'settle', `settle--${page}`)} data-testid="settle">
     ${page === 'intro' ? html`<${SettleIntro} players=${r.players} myId=${myId} lose=${lose} onDone=${() => setPage('self')} />` : null}
-    ${page === 'self' ? html`<${SelfPage} r=${r} res=${res} raw=${rawSelf} self=${self} gd=${gd} prog=${prog} content=${content} version=${version} journal=${journal} onNext=${() => setPage('team')} />` : null}
-    ${page === 'team' ? html`<${TeamPage} r=${r} res=${res} gd=${gd} myId=${myId} at=${ctx.at} content=${content} version=${version} journal=${journal} backLabel=${backLabel} onBack=${onBack} onDetail=${() => setDetail(true)} />` : null}
+    ${page === 'self' ? html`<${SelfPage} r=${r} res=${res} raw=${rawSelf} self=${self} gd=${gd} prog=${prog} content=${content} version=${version} onNext=${() => setPage('team')} />` : null}
+    ${page === 'team' ? html`<${TeamPage} r=${r} res=${report} detail=${detail} gd=${gd} myId=${myId} at=${ctx.at} content=${content} version=${version} backLabel=${backLabel} onBack=${onBack} onDetail=${() => setDetail(true)} />` : null}
     ${detail ? html`<div class="settle__detail" data-testid="settle-detail">
       <${ResultView} res=${report} pub=${pub} myId=${myId} quiet=${true} slot=${false} content=${content} version=${version} backLabel=${t('返回')} onBack=${() => setDetail(false)} /></div>` : null}
   </div>`;

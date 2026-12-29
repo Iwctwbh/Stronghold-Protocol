@@ -20,7 +20,7 @@
 //                            ops?: { [charId]: { potential: 1–6, cultivate: 0–3 } } | null,
 //                            notOwned?: string[] | null,
 //                            diy?: { [slotBaseId]: { charId, skillIndex, uniEquipId } } | null }>
-//                    sorted by seat, 1–4 entries, ≥ 1 human; solo ⇒ exactly 1 human and no bots.
+//                    sorted by seat, 1–4 entries. A spectator can host a co-op room with only bots.
 //                    Bot playerIds start with 'ai_'. Seat indexes may have gaps (e.g. seats 0 and 2).
 //                    `loadout` (DESIGN §16, optional): the human's operator loadout, already checked by the lobby
 //                    (shared/protocol.js checkLoadout); PlayerState re-checks it against opts.data and ignores it for bots.
@@ -41,7 +41,13 @@
 //   opts.hostId      string (optional)          the room's current host (server/lobby.js room.hostId): the executor a
 //                                              bot layout rehearsal is delegated to (DESIGN §14, botRehearsalDelegate);
 //                                              setHost follows a migration while the match runs
-//   opts.seed        uint32                     master seed for all match randomness
+//   opts.browserBots Array<{ seat, playerId, bundle }> (optional)  browser assignments for bot seats
+//   opts.roundControllers string[] (optional)   spectators confirming each all-bot preparation
+//   opts.playerDecisionTimeScale number         multiplier on timed player choices and delegated prep (default 1)
+//   opts.liveRoom    boolean                    generate separate, private battle seeds for online play
+//   opts.saveRound / publishJournal            optional server callbacks for private saves and operation logs
+//   opts.resumeBytes / resumeBoundary          optional validated checkpoint at the open or ready prep boundary
+//   opts.seed        uint32                     master seed for match randomness
 //   opts.matchNo     integer ≥ 1 (optional)     the room's match number (lobby: room.matchCount + 1); with the seed it
 //                                              makes this match's battleIds unique within the room (DESIGN §14)
 //   opts.cs          string (optional)          the content hash of the room's content set (DESIGN §32,
@@ -87,7 +93,7 @@
 //                           clear bot/autoplay, set the spectator's name, loneHuman, aiTakeoverRound. The lobby
 //                           rebinds the session, seat and token. A version match host answers this like handle.
 // onDisconnect(playerId)    A human's socket dropped. The seat is kept; apply the auto-play policy.
-// onReconnect(playerId, resumed?)  The human is back (resumed=true for a new socket) or re-sent hello on a live socket
+// onReconnect(playerId, resumed?)  The human is back (resumed for a new socket) or re-sent hello on a live socket
 //                           (a resync request). May be called without a preceding onDisconnect. Resend full
 //                           state: m.public, m.private and, if a battle is on (client-side combat), the
 //                           b.start of the field the player is on / watching (server-run mode: m.field + b.snap).
@@ -101,7 +107,7 @@
 //                           treat as quit (AI takes over / eliminated per DESIGN). No onDisconnect follows.
 // dispose()                 Stop every timer/interval and release resources. Idempotent. After dispose the
 //                           platform ignores send/broadcast/onEnd from this instance.
-// addSpectator(id, resumed?)  (optional for the platform, same new-socket flag as onReconnect) A spectator seat joined during the match, came back or asked
+// addSpectator(id, resumed?)  (same new-socket flag) A spectator seat joined during the match, came back or asked
 //                           for a resync: register it (idempotent) and resend what an ELIMINATED player watching sees —
 //                           m.public and, while a battle runs, the b.start (watch) of the field it watches (default: the
 //                           field of the player it follows — the one it last watched, else the first player still in;
@@ -109,14 +115,15 @@
 //                           m.result once ended. A spectator gets
 //                           every broadcast through the platform, never an m.private / m.toast / m.unitStats, is never
 //                           a field's player or authority, and is shown fields like an eliminated player in every phase.
-//                           handle(id, msg) answers only its 'g.watch' (anything else → SPECTATOR; the platform routes
-//                           nothing else of it).
+//                           The spectator may watch and export the public journal. Assigned viewers may answer
+//                           their AI windows and designated controllers may confirm the all-bot prep.
 // removeSpectator(id)       The spectator left (room.leave / g.leave, removed by the host, reconnect window expired).
 // setHost(playerId)         The room's host changed (server/lobby.js migrateHost; optional for the platform): the
 //                           current executor of a delegated bot rehearsal (opts.hostId / opts.botRehearsalDelegate) —
 //                           a running task of the previous host falls back to the server, later ones ask the new host.
 //
-// Bot seats never produce intents or hooks: the match drives bots itself (server/match/bot.js).
+// A browser assignment supplies intents for its bot through the same seat handlers as human play.
+// The built-in strategy takes over unanswered decisions.
 // Messages the match emits are the S2C 'm.*' / 'b.*' frames of DESIGN §8.2 (room.* frames are platform-owned).
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────
 //
@@ -131,7 +138,8 @@
 // overtime drain live here (b.pool ≤ 4 Hz, b.end; m.public follows a boss fight at ~1 Hz); the first end condition the
 // server registers decides the Final Assault (pool 0 → victory, team LP 0 → defeat; nothing reported after a defeat is
 // credited — _finalEnding, user playtest #6 item 5). No b.snap / b.ev is sent in
-// this mode; g.watch hands out specs. battleIds are `<seed36>[-<matchNo36>].<round>.<seq>[.<fieldId>]` (≤ 64 chars):
+// this mode; g.watch hands out specs. battleIds are `<prefix>.<round>.<seq>[.<fieldId>]` (≤ 64 chars),
+// with random live prefixes and `<seed36>[-<matchNo36>]` for deterministic offline matches:
 // unique across the matches of a room, so a report that crossed into the next match is ignored like any stale one; a
 // duplicate b.result (a browser re-sending one it believes lost) is answered ok and changes nothing.
 // Bot layout rehearsals (opts.botRehearsalDelegate, off by default): a bot prep's candidate layouts go to the current
@@ -178,7 +186,7 @@
 //                      extension of the phase: the prep deadline stays the phase's own (MatchPrep.endPrep)
 //   opts.headlessSliceMs  wall-clock ms per callback of a server-run normal / 联防 field (client-side combat: bots,
 //                      takeovers, result verification; default 8 with a real scheduler, at once with a virtual one)
-// Seats may be all bots (tools/matchrun.mjs); the lobby always has ≥ 1 human.
+// Tools may run an all-bot room without a spectator confirmation gate.
 //
 // Diagnostics: m.errors / m.errorCount (engine), m.dispatcher.errors / .errorsByKey (meta handlers), m.simErrors
 // (count reported by battle results) and m.simErrorLog (Map key → { label, who, message, stack, battles, count }
@@ -224,7 +232,6 @@
 //   common.js        what the modules share (FLOW_TICKER_PRIORITY, DELAYS, BAND_TURN_SECONDS — re-exported here, OK,
 //                    fail, BOSS_CLOCK_MS)
 
-import { createHmac, randomBytes } from 'node:crypto';
 import { PHASE, modeIdFor } from '../../shared/constants.js';
 import { isContentHash } from '../../shared/plugins/identity.js';
 import { DEFAULT_VERSION, versionById } from '../../shared/versions.js';
@@ -239,6 +246,7 @@ import { EffectDispatcher, getDefaultRegistry } from './effectsMeta.js';
 import { setupMatchWaves } from './waves.js';
 import { getBotStrategy, getBotStrategySeats } from './botStrategies.js';
 import { GAME_SPEED, HEADLESS_SLICE_MS } from './fields.js';
+import { MatchDecisions, initDecisions } from './match/decisions.js';
 import { MatchPlatform } from './match/platform.js';
 import { MatchInfra } from './match/infra.js';
 import { MatchMessaging } from './match/messaging.js';
@@ -250,8 +258,6 @@ import { MatchPause } from './match/pause.js';
 import { MatchPhases } from './match/phases.js';
 import { MatchSetupVote } from './match/setupVote.js';
 import { MatchSpDraft } from './match/spDraft.js';
-import { BrowserBotDriver } from './browserDriver.js';
-import { MatchJournal } from './matchJournal.js';
 import { MatchPrep } from './match/prep.js';
 import { MatchCombat } from './match/combat.js';
 import { MatchClientCombat } from './match/clientCombat.js';
@@ -357,12 +363,10 @@ export class Match {
     this.dispatcher = new EffectDispatcher(this, this.registry);
     this.BattleClass = typeof opts.BattleClass === 'function' ? opts.BattleClass : Battle;
     this.battleContent = opts.battleContent || 'full';
-    const decisionScale = opts.playerDecisionTimeScale;
-    this.playerDecisionTimeScale = Number.isFinite(decisionScale) && decisionScale > 0 && decisionScale <= 1000 ? decisionScale : 1;
     this.timerScale = Number.isFinite(opts.timerScale) && opts.timerScale >= 0 ? opts.timerScale : 1;
     this.gameSpeed = Number.isFinite(opts.combatSpeed) && opts.combatSpeed > 0 ? Math.min(opts.combatSpeed, 200) : GAME_SPEED;
     /** layouts a bot rehearses per prep with the real simulation (bot.js; 0 = heuristic placement only) */
-    this.botRehearsal = opts.botForecast === false ? 0 : Number.isInteger(opts.botRehearsal) && opts.botRehearsal >= 0 ? Math.min(opts.botRehearsal, 8) : BOT_REHEARSAL_DEFAULT;
+    this.botRehearsal = Number.isInteger(opts.botRehearsal) && opts.botRehearsal >= 0 ? Math.min(opts.botRehearsal, 8) : BOT_REHEARSAL_DEFAULT;
     this.bot = getBotStrategy(opts.botStrategy ?? env('SP_BOT_STRATEGY'));
     /** per-seat overrides of this.bot (seat → strategy; empty by default — botFor) */
     this.seatBots = getBotStrategySeats(opts.botStrategySeats ?? env('SP_BOT_STRATEGY_SEATS'));
@@ -435,17 +439,10 @@ export class Match {
     this._bossPubAt = -Infinity;
     this._bossClockOn = false;
     /**
-     * battleId prefix (DESIGN §14): the seed (+ the room's match number) — a b.progress / b.result that crossed into the
+     * battleId prefix for deterministic runs (live rooms replace it with a random id). A report that crossed into the
      * next match of the room (the same socket, the same field ids) never names a battle of this match.
      */
-    this.battlePrefix = opts.liveRoom ? randomBytes(12).toString('hex')
-      : `${this.seed.toString(36)}${Number.isInteger(opts.matchNo) && opts.matchNo > 0 ? `-${opts.matchNo.toString(36)}` : ''}`;
-    // Live replicas receive field seeds. Keep them independent of shop, wave and setup randomness.
-    // Seeded offline matches and explicit test rooms retain their existing reproducibility.
-    this.battleKey = opts.liveRoom ? randomBytes(32) : null;
-    this.battleSeed = salt => this.battleKey
-      ? createHmac('sha256', this.battleKey).update(salt).digest().readUInt32LE(0) || 1
-      : deriveSeed(this.seed, salt);
+    this.battlePrefix = `${this.seed.toString(36)}${Number.isInteger(opts.matchNo) && opts.matchNo > 0 ? `-${opts.matchNo.toString(36)}` : ''}`;
     this._progressTimer = null;
     this._bossClock = null;
     this._lastPoolAt = -Infinity;
@@ -571,16 +568,13 @@ export class Match {
     // so one callback cannot run to HARD_CAP_SECONDS. Virtual time stays unbounded (the defaults
     // above). The input journal records the steps that callback took; replay stops there.
     this.externalAI = createExternalAI(this, opts);
-    this.browserBots = opts.browserBots?.length ? new BrowserBotDriver(this, opts.browserBots) : null;
-    this.journal = new MatchJournal(this);
-    this.roundControllers = Array.isArray(opts.roundControllers) ? new Set(opts.roundControllers.filter(id => this.spectators.has(id))) : null;
-    this.roundConfirmations = null;
+    initDecisions(this, opts);
     if (this.test && opts.journal !== false) installTestTrace(this, opts);
   }
 }
 
 // the method modules, in this order (a name defined twice is an error, never a silent override)
-for (const part of [MatchPlatform, MatchInfra, MatchMessaging, MatchViews, MatchWatch, MatchPeek, MatchIntents, MatchPause, MatchPhases, MatchSetupVote, MatchSpDraft, MatchPrep, MatchCombat, MatchClientCombat, MatchRehearsal, MatchReports, MatchUnite, MatchBoss, MatchSettle, MatchTestCommands, MatchOffers]) {
+for (const part of [MatchPlatform, MatchInfra, MatchDecisions, MatchMessaging, MatchViews, MatchWatch, MatchPeek, MatchIntents, MatchPause, MatchPhases, MatchSetupVote, MatchSpDraft, MatchPrep, MatchCombat, MatchClientCombat, MatchRehearsal, MatchReports, MatchUnite, MatchBoss, MatchSettle, MatchTestCommands, MatchOffers]) {
   for (const key of Reflect.ownKeys(part.prototype)) {
     if (key === 'constructor') continue;
     if (Object.prototype.hasOwnProperty.call(Match.prototype, key)) throw new Error(`Match.${String(key)} is defined twice`);

@@ -7,7 +7,6 @@ import { html, Button, Icon, TierChip } from '../ui/components.js';
 import { useGameData, Img, OperatorImage, BondGlyph } from '../ui/gameComponents.js';
 import { profMarkUrl } from '../ui/assetUrls.js';
 import { StepHeader, ExitModal } from '../ui/matchChrome.js';
-import { JournalControls } from '../ui/operationJournal.js';
 import { actions } from '../ui/gameActions.js';
 import { sortedPlayers, phaseTotalSeconds, pregameStepCount, pregameStepIndex } from '../ui/gameLogic.js';
 import { useStore } from '../store.js';
@@ -141,7 +140,6 @@ export function DiyCheckScreen() {
       })}</div>
     </main>
     <footer class="brief__foot diy-check__footer">
-      <${JournalControls} location="setup" />
       ${inMap && !confirmed && !pub.diyCheck?.untimed ? html`<p class="diy-check__hint">${t('超时未确认，本局不带入自选')}</p>` : null}
       <div class="brief-ready">
         <span class="brief-ready__txt">${t('已就绪')}<b class="num">${readyN}</b><span class="num">/${players.length}</span></span>

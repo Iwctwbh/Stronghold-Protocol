@@ -3,7 +3,7 @@
 // has no full test suite).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRoomCode, lobbyOptionsFrom } from '../server/http/config.js';
+import { parseRoomCode, lobbyOptionsFrom, playerDecisionScaleFrom } from '../server/http/config.js';
 import { roomCodeFromArgv } from '../server/index.js';
 import { Lobby, Room } from '../server/lobby.js';
 
@@ -30,11 +30,11 @@ test('roomCodeFromArgv: the argument belongs to this process; absent = random', 
 });
 
 test('lobbyOptionsFrom: roomCode is the only source; absent or null means random', () => {
-  const scale = { playerDecisionTimeScale: 1000 };
-  assert.deepEqual(lobbyOptionsFrom({ roomCode: 'zz99' }), { roomCode: 'ZZ99', ...scale });
-  assert.deepEqual(lobbyOptionsFrom({ roomCode: undefined }), scale);
-  assert.deepEqual(lobbyOptionsFrom({ roomCode: null }), scale);
-  assert.deepEqual(lobbyOptionsFrom({}), scale);
+  const defaults = { playerDecisionTimeScale: playerDecisionScaleFrom({}) };
+  assert.deepEqual(lobbyOptionsFrom({ roomCode: 'zz99' }), { roomCode: 'ZZ99', ...defaults });
+  assert.deepEqual(lobbyOptionsFrom({ roomCode: undefined }), defaults);
+  assert.deepEqual(lobbyOptionsFrom({ roomCode: null }), defaults);
+  assert.deepEqual(lobbyOptionsFrom({}), defaults);
 });
 
 function newLobby(roomCode) {
@@ -90,6 +90,19 @@ test('room.create: the fixed key stays refused while another human is in the cal
   assert.equal(lobby.create(session, { mode: 'coop', difficulty: 'FUNNY' }).error, 'ROOM_CODE_TAKEN');
   assert.equal(session.roomCode, 'ARK1');
   assert.equal(room.seats[0].playerId, 'p_me');
+});
+
+test('a fixed code is released only when the last host of an observer room leaves', () => {
+  const lobby = newLobby('ARK1');
+  const host = newSession('host'), viewer = newSession('viewer');
+  assert.ok(lobby.create(host, { mode: 'coop' }).ok);
+  assert.ok(lobby.spectate(host, { code: 'ARK1' }).ok);
+  assert.ok(lobby.spectate(viewer, { code: 'ARK1' }).ok);
+  assert.equal(lobby.create(host, { mode: 'solo' }).error, 'ROOM_CODE_TAKEN');
+  assert.ok(lobby.leave(viewer).ok);
+  assert.ok(lobby.create(host, { mode: 'solo' }).ok);
+  assert.equal(lobby.rooms.get('ARK1').mode, 'solo');
+  lobby.shutdown();
 });
 
 test('fixed codes stay out of lifecycle logs, occupied errors and invalid-value errors', () => {

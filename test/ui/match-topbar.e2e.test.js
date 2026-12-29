@@ -48,7 +48,7 @@ describe('match top bar (headless Chrome)', { skip: !ENABLED && 'set SP_E2E=1 (a
     page.on('console', (m) => { if (m.type() === 'error' && !(noart && /Failed to load resource/.test(m.text()))) problems.push(`console: ${m.text()}`); });
     page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
     await page.evaluateOnNewDocument(() => performance.setResourceTimingBufferSize(5000));
-    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: reduce ? 'reduce' : 'no-preference' }]);
+    if (reduce) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
     if (noart) {
       await page.setRequestInterception(true);
       page.on('request', (r) => (/\/assets\/(?:~[0-9a-f]{16}\/)?ui\//.test(r.url()) ? r.respond({ status: 404, body: '' }) : r.continue()));

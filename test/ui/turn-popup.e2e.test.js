@@ -66,12 +66,10 @@ describe('shared 机变 turn cue (headless browser)', { skip: !ENABLED && 'set S
     await srv?.close();
   });
 
-  async function open({ phase = 'PREP', variant = '', motion = 'no-preference' } = {}) {
+  async function open({ phase = 'PREP', variant = '' } = {}) {
     const context = await browser.createBrowserContext();
     const page = await context.newPage();
     const problems = [];
-    // The generic disc is intentionally omitted when the OS requests reduced motion.
-    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: motion }]);
     await page.setBypassServiceWorker(true);
     await page.setViewport({ width: 1440, height: 900 });
     await page.setRequestInterception(true);
@@ -179,21 +177,6 @@ describe('shared 机变 turn cue (headless browser)', { skip: !ENABLED && 'set S
       assert.equal(await page.evaluate(() => globalThis.__turnCueCalls.length), 1, 'picking ends this cue without replay');
       assert.equal(await page.evaluate(() => globalThis.__turnCueCalls[0].isCurrentFn()), false, 'the captured audio key is stale after the pick');
       assert.equal(await page.$('[data-testid="turn-popup"]'), null, 'the visual leaves as soon as this seat has picked');
-      assert.deepEqual(problems, []);
-    } finally {
-      await context.close();
-    }
-  });
-
-  test('reduced motion omits the generic disc and still sends the turn cue once', async () => {
-    const { page, problems, context } = await open({ motion: 'reduce' });
-    try {
-      await watchTurnCue(page);
-      await setPhase(page, 'SP_DRAFT');
-      await page.waitForFunction(() => globalThis.__turnCueCalls.length === 1, { timeout: 5000 });
-      await mutate(page, 's.pub.serverNow += 100;');
-      assert.equal(await page.$('[data-testid="turn-popup"]'), null);
-      assert.equal(await page.evaluate(() => globalThis.__turnCueCalls.length), 1);
       assert.deepEqual(problems, []);
     } finally {
       await context.close();

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from 'node:fs';
 import { getVersionData, setData } from '../server/data.js';
+import { TICK } from '../server/sim/constants.js';
 import { APP_VERSION } from '../shared/constants.js';
 
 const [source, roundText, fieldId, destination] = process.argv.slice(2);
@@ -29,10 +30,15 @@ battle.start();
 const combat = (log.rounds.find(row => row.round === spec.round)?.events ?? []).filter(event =>
   event.kind === 'combat' && (event.fieldId === fieldId || (spec.kind === 'unite' && event.fieldId === 'unite')));
 const expectedKills = combat.length ? combat.reduce((sum, event) => sum + event.kills, 0) : null;
-const pool = (log.replay.bossPool ?? []).filter(sample => sample.round === spec.round && Number.isFinite(sample.elapsed[fieldId]))
+// A lone field owns all damage. Its server clock can lead the client's simulation,
+// so applying its own acknowledgements as remote damage can end a replay early.
+const pool = (log.replay.bossPool ?? []).filter(sample => sample.round === spec.round
+  && Number.isFinite(sample.elapsed?.[fieldId])
+  && (Object.keys(sample.elapsed).length > 1 || Object.keys(sample.acked ?? {}).length > 1))
   .sort((a, b) => a.elapsed[fieldId] - b.elapsed[fieldId]);
 const recordedTime = Number.isFinite(combat[0]?.seconds) ? combat[0].seconds : null;
-const limit = recordedTime ?? spec.timeLimit ?? 120;
+// Results store milliseconds while the engine advances in 1/30 s ticks.
+const limit = recordedTime == null ? spec.timeLimit ?? 120 : Math.round(recordedTime / TICK) * TICK;
 const bounds = battle.rect;
 const frames = [];
 function sample() {
@@ -47,7 +53,7 @@ let next = 0;
 for (let tick = 1; tick <= 111000 && !battle.finished && battle.time < limit - 1e-7; tick++) {
   while (next < pool.length && pool[next].elapsed[fieldId] <= battle.time + 1e-7) {
     const frame = pool[next++];
-    battle.sharedBoss?.sync?.(frame.hp, frame.acked[fieldId]);
+    battle.sharedBoss?.sync?.(frame.hp, frame.acked?.[fieldId]);
   }
   battle.step();
   if (tick % 6 === 0) sample();

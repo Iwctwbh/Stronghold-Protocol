@@ -6,6 +6,7 @@
 
 import { C2S } from '../../../shared/protocol.js';
 import { PHASE, ERR } from '../../../shared/constants.js';
+import { resumePrep } from '../checkpoint.js';
 import { syntheticResult } from '../fields.js';
 import { FLOW_TICKER_PRIORITY, OK, fail } from './common.js';
 import { msg } from '../../../shared/i18n.js';
@@ -13,11 +14,16 @@ import { ruleOption } from '../../../shared/plugins/rules.js';
 
 const GAME_TYPES = new Set(Object.keys(C2S).filter((t) => Object.hasOwn(C2S, t) && (t.startsWith('g.') || t.startsWith('b.'))));
 
-import { resumePrep } from '../checkpoint.js';
-
 export class MatchPlatform {
   start() {
     if (this.disposed || this.ended || this.phase !== PHASE.LOBBY) return;
+    // Both the lobby and the version host dispose a failed start. Let a corrupt
+    // save reach that path before a guarded callback can leave a room stuck.
+    if (this.opts.resumeBytes) {
+      resumePrep(this, this.opts.resumeBytes);
+      this.flush();
+      return;
+    }
     this.guard(() => {
       if (!this.gd.visibleChess.length || this.pool.entries.size === 0) {
         this.log.error?.(`[match ${this.roomCode}] game data unusable (no chess pool) — ending the match`);
@@ -27,8 +33,7 @@ export class MatchPlatform {
         this.finish({ victory: false, reason: 'error' });
         return;
       }
-      if (this.opts.resumeBytes) resumePrep(this, this.opts.resumeBytes);
-      else this.enterInfoCheck();
+      this.enterInfoCheck();
     });
   }
 
@@ -38,15 +43,14 @@ export class MatchPlatform {
    * @returns {{ ok: true } | { error: string, detail?: string }}
    */
   handle(playerId, msg) {
-    if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return fail(ERR.BAD_MSG);
     const ps = this.players.get(playerId) || this.spectators.get(playerId);
     if (!ps || ps.isBot || ps.left) return fail(ERR.NOT_IN_ROOM);
+    if (!msg || typeof msg.t !== 'string') return fail(ERR.BAD_MSG);
     if (msg.t === 'g.botOpsExport' && !this.disposed) {
       this.sendTo(playerId, { t: 'm.botOpsExport', log: this.journal.snapshot() });
       return OK;
     }
-    if (this.disposed || this.ended) return this._handleSeatIntent(ps, msg);
-    if (msg.t === 'g.aiAction') {
+    if (msg.t === 'g.aiAction' && !this.disposed && !this.ended) {
       let reply = fail(ERR.INTERNAL);
       this.guard(() => { reply = this.browserBots?.receive(playerId, msg) ?? fail(ERR.BAD_TARGET); });
       return reply;
@@ -65,6 +69,8 @@ export class MatchPlatform {
   aiHandoverView() {
     const players = [];
     for (const p of this.order) {
+      // A stand-in owns a returning player's inventory, never an inheritable bot seat.
+      if (p.privateSeat) continue;
       const pieceUids = [];
       const pushUid = (piece) => {
         if (!piece || piece.uid == null || piece.uid === '') return;
@@ -102,13 +108,15 @@ export class MatchPlatform {
    */
   acceptAiHandover(botId, name) {
     const ps = this.players.get(botId);
-    if (typeof name !== 'string' || !ps?.isBot || ps.left || !ps.alive || this.phase !== PHASE.PREP || this.ended || this.disposed || this.emergencyFrozen) {
+    if (typeof name !== 'string' || !ps?.isBot || ps.privateSeat || ps.left || !ps.alive || this.phase !== PHASE.PREP || this.ended || this.disposed || this.emergencyFrozen) {
       return fail(ERR.BAD_TARGET, 'AI handover unavailable');
     }
     ps._botPrepToken = (ps._botPrepToken || 0) + 1;
     this.cancelSeatRehearsal(botId);
     Object.assign(ps, { isBot: false, autoplay: false, connected: true, ready: false, name });
     this.browserBots?.releaseSeat(ps.seat);
+    // Returning to a human prep cancels the spectator-only gate.
+    this.roundControllers = this.roundConfirmations = null;
     this.loneHuman = this.order.filter((p) => !p.isBot && !p.left).length === 1;
     ps.aiTakeoverRound = this.round;
     this.markPublic();
@@ -118,8 +126,8 @@ export class MatchPlatform {
 
   /** Shared human / external-AI semantic validation and dispatch. C2S schema: net.js / the adapter. */
   _handleSeatIntent(ps, msg, attribution = null) {
-    // a spectator seat only watches (the platform routes nothing else of it)
-    if (ps.spectator && !['g.watch', 'g.spectatorReady'].includes(msg?.t)) {
+    // Spectator confirmation is separately checked against the designated controllers.
+    if (ps.spectator && msg?.t !== 'g.watch' && msg?.t !== 'g.spectatorReady') {
       // g.test shares the host's rate bucket (applyTestCommand audits SPECTATOR after the stamp).
       if (this.test && msg?.t === 'g.test') {
         let res;
@@ -264,7 +272,7 @@ export class MatchPlatform {
     } else if (this.lastResultMsg) {
       this.sendTo(playerId, { ...this.lastResultMsg, playerId });
     }
-    // The lobby queues all of this seat's recovery receipts with the archive. Send the live field first.
+    // Let a reconnecting player resume the active field before sending the archive.
     this.journal.archive(playerId);
   }
 

@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRecovery } from '../server/recovery.js';
+import { createJournalSink } from '../server/journalSink.js';
+import { RecoveryUploads } from '../server/roomRecovery.js';
 import { packState, unpackState } from '../server/portableCheckpoint.js';
 import { rangeRec } from '../server/match/bot.js';
 import { startServer } from '../server/index.js';
@@ -14,6 +18,131 @@ import { LOBBY_DEFAULT_VERSION } from '../shared/versions.js';
 import { Match } from '../server/match/Match.js';
 import { VirtualScheduler } from '../server/match/scheduler.js';
 import { getVersionData } from '../server/data.js';
+import { lobbyOptionsFrom } from '../server/http/config.js';
+
+test('custom web roots and redirected directories cannot receive operation logs or private saves', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'sp-mount-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const publicDir = join(folder, 'web');
+  const alias = join(folder, 'redirected');
+  await mkdir(publicDir);
+  await symlink(publicDir, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const { customMounts } = lobbyOptionsFrom({ publicDir });
+  const warnings = [];
+  const logger = { warn: message => warnings.push(message) };
+  assert.equal(createJournalSink(publicDir, logger, customMounts), null);
+  await createJournalSink(alias, logger, customMounts)({ roomCode: 'ABC123' });
+  assert.equal(warnings.length, 2);
+  assert.ok(warnings.every(message => message.includes('outside the served directories')));
+  assert.deepEqual(await readdir(publicDir), []);
+  const logRoot = fileURLToPath(new URL('../logs', import.meta.url));
+  await assert.rejects(readRecovery('a'.repeat(96), null, [logRoot]), /unsafe recovery path/);
+});
+
+test('a server shutdown drains pending JSON archives outside static mounts', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'sp-archive-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const warnings = [];
+  const logger = { warn: message => warnings.push(message) };
+  assert.equal(createJournalSink(' off ', logger), null);
+  for (const root of ['public', 'shared', 'data', 'server']) {
+    assert.equal(createJournalSink(root + '/export', logger), null);
+  }
+  assert.equal(warnings.length, 4);
+  const archive = createJournalSink(folder, logger);
+  const app = await startServer({ port: 0, host: '127.0.0.1', quiet: true });
+  const socket = await TestClient.connect('ws://127.0.0.1:' + app.port + '/ws');
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  app.lobby.journalSink = async log => {
+    await held;
+    await archive(log);
+  };
+  t.after(async () => { release(); await socket.close(); await app.close(); });
+  await socket.hello('Owner');
+  assert.equal((await socket.request({ t: 'room.create', mode: 'coop', difficulty: 'NORMAL' })).t, 'ok');
+  const { code } = await socket.waitFor('room.state');
+  assert.equal((await socket.request({ t: 'room.start' })).t, 'ok');
+  app.lobby.rooms.get(code).match.finish({ victory: false, reason: 'test' });
+  const result = await socket.waitFor('m.result');
+  assert.ok(app.lobby.pendingArchives.size);
+  const done = app.close();
+  setImmediate(release);
+  await done;
+  assert.equal(app.lobby.pendingArchives.size, 0);
+  const names = await readdir(folder);
+  assert.equal(names.length, 1);
+  assert.ok(names[0].includes('-' + code + '-') && names[0].endsWith('.json'));
+  const log = JSON.parse(await readFile(join(folder, names[0]), 'utf8'));
+  assert.deepEqual(log, { ...result.botOpsExport, roomCode: code });
+  assert.equal(warnings.length, 4);
+});
+
+test('recovery upload retries stay on one live socket and one receipt', t => {
+  const uploads = new RecoveryUploads();
+  t.after(() => uploads.clear());
+  const session = { connected: true, playerId: 'p', ws: {} };
+  const lobby = { registry: { byId: () => session } };
+  const msg = { ticket: 'a'.repeat(96), id: 'b'.repeat(32), count: 3, index: 2, data: 'QQ==', portable: true };
+  const receive = fields => uploads.receive(lobby, session, { ...msg, ...fields });
+  assert.deepEqual(receive({}), { ok: true });
+  assert.deepEqual(receive({}), { ok: true });
+  assert.deepEqual(receive({ data: 'Qg==' }), { error: 'BAD_MSG' });
+  assert.deepEqual(receive({ index: 1, data: 'QUFB' }), { ok: true });
+  session.ws = {};
+  assert.deepEqual(receive({ index: 0, data: 'QUFB' }), { ok: true });
+  assert.equal(uploads.pending.get('p').received, 1);
+  assert.deepEqual(receive({ ticket: 'c'.repeat(96), index: 1 }), { ok: true });
+  assert.equal(uploads.pending.get('p').received, 1);
+  uploads.drop('p');
+  assert.equal(uploads.pending.size, 0);
+});
+
+test('a spectator inheriting a delegated bot receives only future private checkpoints', async t => {
+  const app = await startServer({ port: 0, host: '127.0.0.1', quiet: true, seedFn: () => 42 });
+  t.after(() => app.close());
+  const host = await TestClient.connect('ws://127.0.0.1:' + app.port + '/ws');
+  const viewer = await TestClient.connect('ws://127.0.0.1:' + app.port + '/ws');
+  t.after(() => host.close());
+  t.after(() => viewer.close());
+  const { playerId } = await host.hello('Host');
+  await viewer.hello('Viewer');
+  const ok = async (c, type, extra = {}) => assert.equal((await c.request({ t: type, ...extra })).t, 'ok', type);
+  await ok(host, 'room.create', { mode: 'coop', difficulty: 'NORMAL' });
+  const { code } = await host.waitFor('room.state');
+  const room = app.lobby.rooms.get(code);
+  await ok(host, 'room.addBot');
+  await ok(host, 'room.setAiTakeover', { on: true });
+  await ok(host, 'room.setBotStrategy', { seat: 1, strategy: 'adaptive' });
+  const build = 'e'.repeat(64);
+  await ok(host, 'room.aiRegister', { id: 'example', name: 'Example', version: '1.0.0', gameVersion: room.version, build });
+  await ok(host, 'room.aiAssign', { seat: 1, build, playerId });
+  await ok(viewer, 'room.spectate', { code });
+  await ok(host, 'room.start');
+  const m = room.match;
+  m.guard(() => {
+    m.enterBandDraft();
+    m.finishBandDraft(true);
+    m.startRound(1);
+    m.enterPrep();
+  });
+  const before = await host.waitFor('m.receipt', msg => msg.boundary === 'open');
+  const botId = room.seats[1].playerId;
+  await ok(viewer, 'room.aiRequest', { botId });
+  await ok(host, 'room.aiVote', { voteId: room.aiTakeoverVotes[0].id, approve: true });
+  await viewer.waitFor('welcome', m => m.playerId === botId);
+  assert.deepEqual(room.toState().ai.assignments, {});
+  assert.deepEqual(room.toState().ai.strategies, {});
+  assert.equal(viewer.log.some(m => m.t === 'm.receipt'), false);
+  m.guard(() => m.endPrep());
+  const after = await viewer.waitFor('m.receipt', msg => msg.boundary === 'ready');
+  m.finish({ victory: false, reason: 'test' });
+  assert.equal((await readRecovery(before.ticket, before.backup)).save.seats[1].isBot, true);
+  const restored = await readRecovery(after.ticket, after.backup);
+  assert.equal(restored.seat, 1);
+  assert.equal(restored.save.seats[1].isBot, false);
+  assert.equal(restored.save.seats[1].name, 'Viewer');
+});
 
 test('checkpoints omit the bot range cache and still restore older saves containing it', () => {
   const version = LOBBY_DEFAULT_VERSION;
@@ -151,11 +280,11 @@ test('a version-hang returns the observer to lobby with a working private resume
   await send('room.spectate', { code: first.code });
   await send('room.addBot');
   await send('room.contentReady', { cs: first.content.cs });
+  const emergency = [];
+  app.lobby.journalSink = log => emergency.push(log);
   await send('room.start');
   const save = await socket.waitFor('m.receipt', r => r.boundary === 'open', 20000);
   const origin = app.lobby.rooms.get(first.code).match;
-  const emergency = [];
-  app.lobby.journalSink = log => emergency.push(log);
   origin.crash('version-hang');
   await socket.waitFor('m.archive', f => f.reason === 'version-hang');
   assert.equal(emergency[0]?.interrupted, 'version-hang');
@@ -214,6 +343,11 @@ test('private checkpoints survive room closure, reject tampering and restore bot
   assert.equal(room.recoveryCanJoin, true, 'current server saves are portable too');
   assert.equal(room.seats[1].recoveryPlaceholder, true);
   const waiting = app.lobby.rooms.get(room.code);
+  for (const message of [{ t: 'room.setDifficulty', difficulty: 'HARD' }, { t: 'room.addBot' },
+    { t: 'room.removeBot', seat: 1 }, { t: 'room.setBotStrategy', seat: 1, strategy: 'adaptive' }]) {
+    assert.equal((await a2.request(message)).code, 'BAD_TARGET', message.t);
+  }
+  assert.equal((await b2.request({ t: 'room.resume', ticket: ar.ticket, code: room.code })).code, 'BAD_TARGET');
   const legacy = Object.assign(Object.create(waiting), { recovery: { ...waiting.recovery, portable: false } });
   assert.equal(legacy.toState().recoveryCanJoin, false, 'a legacy receipt requires the matching ticket');
   assert.equal(legacy.toState().seats[1].recoveryPlaceholder, true);
@@ -284,6 +418,7 @@ test('a portable browser backup restores after the server save and process are g
   await unlink(file);
   assert.equal((await readRecovery(receipt.ticket, receipt.backup)).seat, 1);
   assert.equal((await readRecovery(hostCopy.ticket, hostCopy.backup)).seat, 0);
+  await assert.rejects(readRecovery(receipt.ticket, { ...receipt.backup, size: receipt.backup.size + 1 }), /backup/);
 
   app = await startServer({ port: 0, host: '127.0.0.1', quiet: true });
   closed = false;
@@ -368,7 +503,7 @@ test('a successor spectator host can restore an all-bot checkpoint with reserved
   const player = await client(app, 'Player');
   await ok(player, 'room.create', { mode: 'coop', difficulty: 'NORMAL' });
   const { code } = await player.waitFor('room.state');
-  await ok(player, 'room.addBot');
+  for (let i = 1; i < 4; ++i) await ok(player, 'room.addBot');
   await ok(player, 'room.start');
   const original = app.lobby.rooms.get(code).match;
   original.guard(() => {
@@ -387,9 +522,14 @@ test('a successor spectator host can restore an all-bot checkpoint with reserved
   const host = await client(app, 'Successor'), other = await client(app, 'Other');
   for (const c of [host, other]) await ok(c, 'room.spectate', { code: resumed.code });
   await ok(player, 'room.leave');
+  // A human reservation still counts when the full roster looks like four bots.
+  await ok(player, 'room.resume', { ticket: first.ticket, code: resumed.code });
+  assert.equal(app.lobby.rooms.get(resumed.code).seats[0].isBot, false);
+  await ok(player, 'room.leave');
   await ok(host, 'room.start');
   const match = app.lobby.rooms.get(resumed.code).match;
-  assert.deepEqual(match.order.map(s => [s.isBot, s.privateSeat]), [[true, true], [true, false]]);
+  const automated = [[true, true], [true, false], [true, false], [true, false]];
+  assert.deepEqual(match.order.map(s => [s.isBot, s.privateSeat]), automated);
   const receipt = await host.waitFor('m.receipt', r => r.boundary === 'ready');
   match.finish({ victory: false, reason: 'test' });
   await other.waitFor('m.result');
@@ -414,7 +554,7 @@ test('a successor spectator host can restore an all-bot checkpoint with reserved
   await rejects((_, seats) => { seats[0].isBot = false; });
   await rejects(save => { save.claims.extra = -1; });
   await rejects(save => { save.claims.extra = 0; });
-  await rejects((save, seats) => { save.mode = 'solo'; save.seats.pop(); seats.pop(); });
+  await rejects((save, seats) => { save.mode = 'solo'; save.seats.length = 1; seats.length = 1; });
 
   // Force the real browser upload path, even though the test servers share a local save directory.
   const target = await server();
@@ -429,11 +569,17 @@ test('a successor spectator host can restore an all-bot checkpoint with reserved
   const restored = await owner.waitFor('room.state', s => s.recoveryRound === 1);
   assert.equal(restored.spectators.length, 1);
   assert.equal(restored.hostId, restored.spectators[0].playerId);
-  assert.deepEqual(restored.seats.filter(Boolean).map(s => [s.isBot, !!s.recoveryPlaceholder]), [[true, true], [true, false]]);
+  assert.deepEqual(restored.seats.map(s => [s.isBot, !!s.recoveryPlaceholder]), automated);
   await assert.rejects(resumeRoom(upload, receipt, restored.code), { code: 'BAD_TARGET' });
   const room = target.lobby.rooms.get(restored.code);
   assert.ok(room.seats.filter(Boolean).every(s => s.isBot));
+  await ok(owner, 'room.setAiTakeover', { on: true });
   await ok(owner, 'room.start');
-  assert.deepEqual(room.match.order.map(s => [s.isBot, s.privateSeat]), [[true, true], [true, false]]);
+  assert.deepEqual(room.match.order.map(s => [s.isBot, s.privateSeat]), automated);
+  const observer = await client(target, 'Observer');
+  await ok(observer, 'room.spectate', { code: restored.code });
+  const refused = await observer.request({ t: 'room.aiRequest', botId: room.seats[0].playerId });
+  assert.equal(refused.code, 'BAD_TARGET');
+  assert.match(refused.detail, /active AI/);
   assert.deepEqual(room.match.errors, []);
 });

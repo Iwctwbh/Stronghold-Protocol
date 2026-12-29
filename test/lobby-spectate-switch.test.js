@@ -4,7 +4,7 @@ import { Lobby } from '../server/lobby.js';
 import { SessionRegistry } from '../server/net.js';
 import { StubMatch } from '../server/match/StubMatch.js';
 import { getData } from '../server/data.js';
-import { ERR } from '../shared/constants.js';
+import { ERR, MAX_SPECTATORS } from '../shared/constants.js';
 import { describeError } from '../public/js/ui/toasts.js';
 import { spectateSwitchReason, spectatorStripCompact } from '../public/js/screens/room.js';
 
@@ -77,31 +77,66 @@ test('the host becomes a spectator, hands over to a connected human, and does no
   assert.equal(room.seatOf(host.playerId).ready, false);
 });
 
-test('the only human can move to a spectator slot and fill the room with AI', (t) => {
-  const { lobby, room, host } = setup(t);
+test('the last player can host as a viewer, then pass control to another viewer', (t) => {
+  const { lobby, room, host, player } = setup(t);
+  const watcher = player('Watcher');
+  ok(lobby.addBot(host));
+  ok(lobby.spectate(watcher, { code: room.code }));
   ok(lobby.spectate(host, { code: room.code }));
   assert.equal(room.seatOf(host.playerId), null);
   assert.equal(room.hostId, host.playerId);
-  for (let i = 0; i < 4; i++) ok(lobby.addBot(host));
+  assert.equal(room.spectators.length, 2);
+  assert.equal(lobby.removeSpectator(host, { playerId: host.playerId }).error, ERR.BAD_TARGET);
+  for (let n = 1; n < 4; n++) ok(lobby.addBot(host));
   assert.equal(room.fourBots(), true);
+  ok(lobby.leave(host));
+  assert.equal(room.hostId, watcher.playerId);
+  ok(lobby.leave(watcher));
+  assert.equal(room.disposed, true);
 });
 
-test('a connected spectator host is preferred to a disconnected player', (t) => {
+test('an empty lobby survives an in-place host switch and still needs an occupied seat to start', (t) => {
+  const { lobby, room, host, frames } = setup(t);
+  ok(lobby.spectate(host, { code: room.code }));
+  assert.equal(lobby.start(host).error, ERR.BAD_MSG);
+  const before = frames.get(host.playerId).length;
+  ok(lobby.join(host, { code: room.code }));
+  assert.equal(frames.get(host.playerId).length, before + 1);
+  assert.equal(lobby.roomOf(host), room);
+  assert.equal(room.hostId, host.playerId);
+  assert.equal(room.spectators.length, 0);
+});
+
+test('a disconnected guest keeps a seat while the host watches', (t) => {
   const { lobby, room, host, join } = setup(t);
-  const guest = join('Offline');
-  guest.connected = room.seatOf(guest.playerId).connected = false;
+  const offline = join('Offline');
+  offline.connected = room.seatOf(offline.playerId).connected = false;
   ok(lobby.spectate(host, { code: room.code }));
   assert.equal(room.hostId, host.playerId);
-  assert.ok(room.spectatorOf(host.playerId));
+  assert.equal(room.spectatorOf(host.playerId).playerId, host.playerId);
+  assert.equal(room.seatOf(offline.playerId).playerId, offline.playerId);
+  assert.equal(lobby.start(host).error, ERR.NOT_READY);
 });
 
-test('spectators do not fill or block additional spectator slots', (t) => {
+test('an online guest watching the room takes over from an offline host', (t) => {
+  const { lobby, room, host, join } = setup(t);
+  const guest = join('Guest');
+  host.connected = room.seatOf(host.playerId).connected = false;
+  ok(lobby.spectate(guest, { code: room.code }));
+  assert.equal(room.hostId, guest.playerId);
+  assert.equal(room.seatOf(guest.playerId), null);
+  assert.equal(room.spectators.length, 1);
+});
+
+test('viewers can switch roles and join beyond the legacy display count', (t) => {
   const { lobby, room, host, join, player } = setup(t);
   const guest = join('Guest');
-  for (let i = 0; i < 5; i++) ok(lobby.spectate(player('Watcher' + i), { code: room.code }));
+  for (let i = 0; i < MAX_SPECTATORS; i++) ok(lobby.spectate(player(`Watcher${i}`), { code: room.code }));
   ok(lobby.spectate(guest, { code: room.code }));
+  const outsider = player('Outsider');
+  ok(lobby.spectate(outsider, { code: room.code }));
   assert.equal(room.seatOf(guest.playerId), null);
-  assert.equal(room.spectators.length, 6);
+  assert.equal(room.spectators.length, MAX_SPECTATORS + 2);
   assert.equal(room.hostId, host.playerId);
 });
 
@@ -123,7 +158,7 @@ test('a player who left the running match cannot come back as a spectator of it 
   ok(lobby.start(host));
   ok(lobby.leave(guest));
   assert.equal(room.seatOf(guest.playerId)?.left, true, 'the departed seat stays until the match ends');
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < MAX_SPECTATORS + 1; i++) {
     const r = lobby.spectate(guest, { code: room.code });
     assert.equal(r.error, ERR.ROOM_STARTED);
     assert.equal(r.detail, 'you left this match');
@@ -142,11 +177,18 @@ test('solo rooms still have no spectator seats', (t) => {
   assert.ok(room.seatOf(host.playerId));
 });
 
-test('the last human can switch to spectating before a match starts', () => {
-  const room = { mode: 'coop', inMatch: false, hostId: 'h', seats: [{ playerId: 'h', connected: true }] };
-  assert.equal(spectateSwitchReason(room), '');
-  assert.equal(spectateSwitchReason({ ...room, inMatch: true }), '模拟已开始');
+test('the spectate button allows the last player to watch and locks only running or recovered rosters', () => {
+  const seat = (id, connected) => ({ playerId: id, isBot: false, connected, ready: false });
+  const facts = (humans, spectators = []) => ({ humans, spectators, mine: humans[0] });
+  const room = { mode: 'coop', inMatch: false, hostId: 'h' };
+  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', false)]), 'h'), '');
+  assert.equal(spectateSwitchReason(room, facts([seat('h', true)]), 'h'), '');
+  assert.ok(spectateSwitchReason({ ...room, recoveryRound: 2 }));
+  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', true)]), 'h'), '');
+  assert.equal(spectateSwitchReason({ ...room, inMatch: true }, facts([seat('h', true), seat('g', true)]), 'h'), '模拟已开始');
+  assert.equal(spectateSwitchReason(room, facts([seat('h', true), seat('g', true)], [{ playerId: 's1' }, { playerId: 's2' }]), 'h'), '');
   assert.equal(describeError({ code: ERR.NOT_READY, detail: 'at least one player must remain seated' }), '至少保留一名参赛博士');
+  assert.equal(describeError({ code: ERR.ROOM_FULL, detail: 'no free spectator seat' }), '观战席已满');
   assert.equal(describeError({ code: ERR.ROOM_FULL, detail: 'solo room' }), '房间已满');
   assert.equal(describeError({ code: ERR.NOT_READY }), '仍有玩家未就绪');
   assert.equal(describeError({ code: ERR.ROOM_FULL }), '房间已满');
@@ -155,11 +197,38 @@ test('the last human can switch to spectating before a match starts', () => {
   assert.equal(spectatorStripCompact(4), true);
 });
 
-test('the spectator list is uncapped and ignores the legacy maxSpectators option', (t) => {
-  const { lobby, room, player } = setup(t, 'coop', { maxSpectators: 4 });
+test('a configured count of four is still advertised and permits more viewers', (t) => {
+  const { lobby, room, join, player } = setup(t, 'coop', { maxSpectators: 4 });
   assert.equal(room.maxSpectators, 4);
   assert.equal(room.toState().maxSpectators, 4);
   assert.equal(lobby.welcomeInfo().maxSpectators, 4);
-  for (let i = 0; i < 8; i++) ok(lobby.spectate(player(`Watcher${i}`), { code: room.code }));
-  assert.equal(room.spectators.length, 8);
+  assert.equal(lobby.opts.maxSpectators, 4);
+  const guest = join('Guest');
+  for (let i = 0; i < 3; i++) ok(lobby.spectate(player(`Watcher${i}`), { code: room.code }));
+  ok(lobby.spectate(guest, { code: room.code }));
+  assert.equal(room.seatOf(guest.playerId), null);
+  assert.equal(room.spectators.length, 4);
+  const extra = join('Extra');
+  ok(lobby.spectate(extra, { code: room.code }));
+  assert.equal(room.seatOf(extra.playerId), null);
+  ok(lobby.spectate(player('Outsider'), { code: room.code }));
+  assert.equal(room.spectators.length, 6);
+
+  const seat = (id, connected) => ({ playerId: id, isBot: false, connected, ready: false });
+  const facts = (humans, spectators = []) => ({ humans, spectators });
+  const wide = { mode: 'coop', inMatch: false, hostId: 'h', maxSpectators: 4 };
+  const humans = [seat('h', true), seat('g', true)];
+  assert.equal(spectateSwitchReason(wide, facts(humans, [{ playerId: 's1' }, { playerId: 's2' }]), 'h'), '');
+  assert.equal(spectateSwitchReason(wide, facts(humans, [1, 2, 3, 4].map((n) => ({ playerId: `s${n}` }))), 'h'), '');
+});
+
+test('a legacy count of zero uses default metadata and leaves admission open', (t) => {
+  const { lobby, room, player } = setup(t, 'coop', { maxSpectators: 0 });
+  assert.equal(room.maxSpectators, MAX_SPECTATORS);
+  assert.equal(room.toState().maxSpectators, undefined, 'the default is left out of room.state');
+  assert.equal(lobby.welcomeInfo().maxSpectators, undefined, 'and out of the welcome');
+  assert.equal(lobby.opts.maxSpectators, undefined);
+  for (let i = 0; i < MAX_SPECTATORS; i++) ok(lobby.spectate(player(`Watcher${i}`), { code: room.code }));
+  ok(lobby.spectate(player('Extra'), { code: room.code }));
+  assert.equal(room.spectators.length, MAX_SPECTATORS + 1);
 });

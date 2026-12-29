@@ -1,0 +1,109 @@
+/* Only the new export control and the optional AI log own these rules. The game, camera and theme keep their own geometry. */
+.gm-journal-control { position: relative; flex: none; }
+.gm-journal-control--corner { position: absolute; left: 0; top: calc(-.56rem - .1rem); transition-property: none; }
+.gm-journal-control__icon {
+  position: relative; display: grid; place-items: center; width: .56rem; height: .56rem;
+  background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent);
+  border: 1px solid var(--line-2); color: var(--text-lo);
+}
+.gm-journal-control__icon .icon { width: .28rem; height: .28rem; }
+.gm-journal-control__icon:hover { color: var(--mint-400); border-color: var(--mint-700); }
+@media (max-height: 600px) and (any-pointer: coarse), (max-height: 600px) and (pointer: coarse) {
+  .gm-journal-control__icon { width: max(.56rem, 32px, calc(34px * var(--sp-ui, 1))); height: max(.56rem, 32px, calc(34px * var(--sp-ui, 1))); }
+  .gm-journal-control__icon .icon { width: max(.28rem, 17px); height: max(.28rem, 17px); }
+}
+@media (max-width: 767px), (max-height: 359px) {
+  .gm-journal-control--corner .gm-journal-control__icon { overflow: hidden; }
+}
+.sp-coarse .gm-journal-control__icon::before {
+  content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: max(100%, var(--tap-min)); height: max(100%, var(--tap-min)); pointer-events: auto;
+}
+html[data-sp-match][data-sp-slot~="own_menu_button"] .gm-journal-control__icon {
+  background: transparent var(--sp-img-own_menu_button) center / 100% 100% no-repeat; border-color: transparent;
+}
+html[data-sp-match][data-sp-slice~="own_menu_button"] .gm-journal-control__icon {
+  isolation: isolate; background: transparent; border-color: transparent;
+}
+html[data-sp-match][data-sp-slice~="own_menu_button"] .gm-journal-control__icon::after {
+  position: absolute; inset: 0; z-index: -1; pointer-events: none; content: ''; border: 0 solid transparent;
+  border-image: var(--sp-img-own_menu_button) var(--sp-slice-own_menu_button) fill / var(--sp-slice-rem-own_menu_button) stretch;
+}
+.gm-journal-control [role="status"] {
+  position: absolute; inset: 0; display: grid; place-items: center; background: #12201d; color: #ffd2c0;
+  font-size: 11px; line-height: 1.1; text-align: center; overflow-wrap: anywhere; pointer-events: none;
+  animation: bubble-out 160ms ease 2.5s forwards;
+}
+.gm-journal-control--settlement { position: absolute; left: 3.5rem; top: .1rem; z-index: 2; }
+.gm-journal-control__action {
+  display: flex; align-items: center; justify-content: center; gap: .08rem; height: .5rem; padding: 0 .14rem;
+  color: var(--text-hi); background: #132521; border: 1px solid #4a7064; white-space: nowrap;
+  font-size: max(calc(.16 * var(--t)), 12px);
+}
+@media (max-width: 1056px), (max-height: 594px) {
+  .gm-journal-control__action { width: .84rem; height: .84rem; padding: 0; }
+  .gm-journal-control__action .icon { width: .42rem; height: .42rem; }
+  .gm-journal-control__action span { display: none; }
+}
+
+/* Native HUD panels stay in front, including the team flyout. */
+.gm-ai-journal {
+  position: fixed; z-index: 2; top: var(--journal-top, 22%); right: var(--journal-end, 12px); display: flex; flex-direction: column;
+  width: min(300px, 45vw); height: min(var(--journal-space, 60vh), 384px); max-height: var(--journal-space, 60vh);
+  background: #0e1918f5; border: 1px solid #536d64; color: #e3eeea; box-shadow: 0 5px 20px #0006;
+  overflow: hidden; font-size: max(calc(.16 * var(--t)), 12px); line-height: 1.35;
+}
+.gm-ai-journal, .gm-ai-journal * { transition-property: none; }
+.gm-ai-journal button {
+  color: #e3eeea; background: #1e3530; border: 1px solid #3f5c55; min-height: 27px; padding: 3px 6px;
+  font: inherit; white-space: nowrap;
+}
+.gm-ai-journal button:enabled:hover, .gm-journal-control__action:hover { border-color: var(--mint-400); color: var(--mint-400); }
+.gm-ai-journal button:disabled, .gm-journal-control button:disabled { opacity: .45; }
+.gm-ai-journal header {
+  background: #1b302c; padding: 8px 10px; display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr);
+  cursor: grab; touch-action: none; user-select: none;
+}
+.gm-ai-journal header:active { cursor: grabbing; }
+.gm-ai-journal header strong, .gm-ai-journal header select {
+  width: 100%; min-width: 0; font: inherit; color: white; font-size: max(calc(.18 * var(--t)), 14px);
+}
+.gm-ai-journal header select { background: #11211e; border: 1px solid #4e685f; padding: 3px 5px; touch-action: auto; }
+.gm-journal-title { margin-right: 30px; color: #c3d9d2; line-height: 21px; }
+.gm-journal-strategy { color: #96e1c4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gm-ai-journal .gm-journal-fold { position: absolute; right: 4px; top: 4px; padding: 3px 6px; display: flex; align-items: center; }
+.gm-journal-fold .icon, .gm-journal-step .icon { width: 16px; height: 16px; }
+.gm-ai-journal.is-folded { width: auto; height: auto; }
+.gm-ai-journal.is-folded .gm-journal-fold { position: static; padding: 6px 8px; gap: 4px; }
+.gm-ai-journal.is-folded > :not(.gm-journal-fold) { display: none; }
+.gm-ai-journal nav { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid #334a43; }
+.gm-ai-journal nav b { min-width: 24px; text-align: center; }
+.gm-journal-current { margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; }
+.gm-journal-step .icon { display: none; }
+.gm-ai-journal ol { flex: 1; min-height: 0; margin: 0; padding: 0 9px 0 29px; overflow: auto; overscroll-behavior: contain; list-style: none; }
+.gm-ai-journal ol > li { padding: 6px 0; overflow-wrap: anywhere; }
+.gm-ai-journal ol > li + li { border-top: 1px solid #314a4480; }
+.gm-journal-shop {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px;
+  list-style: none; margin: 4px 0 0; padding: 0;
+}
+.gm-journal-shop li {
+  min-width: 0; padding: 2px 3px; color: #cadfd7; background: #253b35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gm-journal-shop b { color: var(--gold); }
+.gm-journal-enemies { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; color: #b8cec6; }
+.gm-journal-enemies span { background: #20362e; padding: 2px 4px; }
+.gm-ai-journal .gm-journal-resize {
+  position: absolute; left: 0; bottom: 0; touch-action: none; cursor: nesw-resize; user-select: none;
+  width: 27px; height: 27px; padding: 0; border-width: 1px 1px 0 0; color: #ade5d1; font-size: 16px;
+}
+@media (max-width: 900px), (max-height: 525px) {
+  .gm-ai-journal { font-size: 12px; }
+  .gm-ai-journal header { grid-template-columns: auto minmax(0, 1fr); gap: 3px 6px; padding: 4px 35px 4px 8px; align-items: center; }
+  .gm-journal-title { margin-right: 0; }
+  .gm-journal-strategy { grid-column: 1 / -1; }
+  .gm-ai-journal nav { padding: 3px 8px; gap: 4px; }
+  .gm-journal-step .icon { display: block; }
+  .gm-journal-step span { display: none; }
+}

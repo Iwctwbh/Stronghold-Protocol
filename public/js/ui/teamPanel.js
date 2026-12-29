@@ -102,24 +102,15 @@ export function prepDblClickWatches(o = {}) {
   return !!view.fieldId;
 }
 
-/**
- * A spectator has no own battlefield to protect, so one tap on another player switches the observed field directly.
- * Living players keep the two-step 「前往查看」 flow. Two teammates can share a field. From 全景 or the opposite half the
- * tap still picks the teammate, so the camera, bonds and journal follow them together.
- * @param {{ self?: boolean, observe?: { direct?: boolean, sharedCamera?: { sides: Record<string,string>, layer: string }|null,
- *   canObserve?: (p:any) => { fieldId?: string }|null }|null,
- *   watching?: string|null, player?: any, askedRecently?: boolean }} [o]
- * @returns {boolean}
+/** A shared field can already be open while its camera is on the other player or in 全景.
+ * @param {{ observe?: any, self?: boolean, watching?: string|null, player?: any, askedRecently?: boolean }} [o]
  */
-export function spectatorClickWatches(o = {}) {
-  if (!o.observe?.direct || o.self || o.askedRecently || !o.player) return false;
-  if (teammateFieldShown(o.watching, o.player)) {
-    const camera = o.observe.sharedCamera;
-    const side = camera?.sides[o.player.playerId];
-    if (!side || side === camera.layer) return false;
-  }
-  const view = (typeof o.observe.canObserve === 'function' ? o.observe.canObserve(o.player) : null) || {};
-  return !!view.fieldId;
+export function spectatorClickWatches({ observe, self, watching, player, askedRecently } = {}) {
+  if (!observe?.direct || self || !player || askedRecently || !observe.canObserve?.(player)?.fieldId) return false;
+  if (!teammateFieldShown(watching, player)) return true;
+  const camera = observe.sharedCamera;
+  const side = camera?.sides?.[player.playerId];
+  return !!side && side !== camera.layer;
 }
 
 /** How long the second click of a double-click counts as "already asked" before `watching` re-renders. */
@@ -554,7 +545,6 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
       el.style.removeProperty('--fly-x0');
       return undefined;
     }
-    const journal = el.closest('.gm')?.querySelector('.gm-ai-journal');
     let frame = null;
     // The strategy is a square as tall as the shortest roster row; the window then runs from the widest roster row
     // (the 正在查看 eye badge widens it) to the 指令 column's left edge, and the two scrolling halves (bonds /
@@ -581,13 +571,7 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
         const r = tool.getBoundingClientRect();
         if (r.width > 0 && r.top < box.bottom && r.bottom > box.top && r.right > start) width = Math.min(width, Math.round(r.left - start - 8));
       }
-      // Only the AI observer's log reserves additional space.
-      const minFly = Math.min(220, 4 * square + 12);
-      journal?.style.setProperty('--journal-left', Math.ceil(start + minFly + 8) + 'px');
-      const log = journal?.getBoundingClientRect();
-      const overlaps = log?.width && log.top < box.bottom && log.bottom > box.top && log.right > start;
-      if (overlaps) width = Math.min(width, Math.round(log.left - start - 8));
-      el.style.setProperty('--fly-w', `${Math.max(overlaps ? minFly : 220, width)}px`);
+      el.style.setProperty('--fly-w', `${Math.max(220, width)}px`);
     };
     const measure = () => {
       frame = null;
@@ -604,13 +588,11 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
     const schedule = () => { if (frame == null) frame = requestAnimationFrame(measure); };
     const observer = new ResizeObserver(schedule);
     observer.observe(el);
-    if (journal) observer.observe(journal, { box: 'border-box' });
     for (const row of el.querySelectorAll('.team__row')) observer.observe(row);
     measure();
     globalThis.addEventListener('resize', schedule);
     return () => {
       observer.disconnect();
-      journal?.style.removeProperty('--journal-left');
       globalThis.removeEventListener('resize', schedule);
       if (frame != null) cancelAnimationFrame(frame);
     };
@@ -624,6 +606,8 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
       const target = e.target;
       // `.bpop-nav`: the popup's ‹ › arrows sit beside the `.bpop` card, not inside it
       if (target instanceof Element && target.closest('.team, .bpop, .bpop-nav, .dpanel')) return;
+      // Export sits around the open flyout. Keep its position stable between pointerdown and click.
+      if (target instanceof Element && target.closest('.gm-journal-control--corner')) return;
       setBondsOpen(false);
     };
     document.addEventListener('pointerdown', onDown, true);
@@ -647,6 +631,22 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
     setBondsOpen(!same);
   };
   const click = (p, self) => {
+    // A direct switch should leave the new field visible. Tap the viewed avatar for the usual full-width flyout.
+    if (observe?.direct && !self) {
+      if (askedRecently(p)) return;
+      if (spectatorClickWatches({ observe, watching, player: p })) {
+        setBondsOpen(false);
+        noteAsked(p);
+        onWatch(p);
+      } else {
+        toggleFly(p);
+        if (!observe.canObserve(p)?.fieldId) {
+          noteAsked(p);
+          onWatch(p); // keep the native summary and explain why the field cannot open
+        }
+      }
+      return;
+    }
     if (!self) toggleFly(p);
     if (!observe) {
       // your own row still goes home; a teammate already on screen (or just opened by this double-click) does not
@@ -658,18 +658,6 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
     }
     if (self) { if (observe.observing) observe.onBack(); setOpenPid(null); return; }
     const view = observe.canObserve(p) || {};
-    if (spectatorClickWatches({ observe, self, watching, player: p, askedRecently: askedRecently(p) })) {
-      setOpenPid(null);
-      noteAsked(p);
-      onWatch(p);
-      return;
-    }
-    if (observe.direct) {
-      // A spectator cannot exchange a current field for a second button step. No field means onWatch carries the reason.
-      setOpenPid(null);
-      if (!view.fieldId && !askedRecently(p)) { noteAsked(p); onWatch(p); }
-      return;
-    }
     if (!view.fieldId) {
       setOpenPid(null);
       if (!askedRecently(p)) { noteAsked(p); onWatch(p); } // the game screen toasts the reason; a double-click toasts once

@@ -19,7 +19,7 @@ import { sanitizeName, TokenBucket, SessionRegistry, clientAddress, normalizeIp,
 import { StubMatch as Match } from '../server/match/StubMatch.js';
 import { Match as RealMatch } from '../server/match/Match.js';
 import { TestClient } from './helpers/wsClient.js';
-import { ERR, MAX_SEATS, PHASE, EMOTES } from '../shared/constants.js';
+import { ERR, MAX_SEATS, MAX_SPECTATORS, PHASE, EMOTES } from '../shared/constants.js';
 import { DEFAULT_VERSION, LOBBY_DEFAULT_VERSION, VERSIONS } from '../shared/versions.js';
 
 const CODE_RE = new RegExp(`^[${CODE_ALPHABET}]{4}$`);
@@ -782,7 +782,7 @@ describe('websocket lobby', () => {
   });
 
   // community report #26 (a remake feature): spectator seats — server/lobby.js header
-  test('spectator seats: join / leave / host removal; never a player, never acting, never keeping a room', async () => {
+  test('spectator seats: join / leave / host removal and player permissions in an ordinary co-op room', async () => {
     const host = await pool.player('Host');
     const st = await createRoom(host);
     assert.deepEqual(st.spectators, []);
@@ -805,9 +805,10 @@ describe('websocket lobby', () => {
       await expectError(s1, msg, ERR.NOT_HOST);
     }
     await expectError(s1, { t: 'g.ready', ready: true }, ERR.WRONG_PHASE);
-    // Spectators never count toward the players: two player seats still free.
+    // The legacy display count does not limit admission. Two player seats are still free.
     const s2 = await pool.player('Watcher2');
     await expectOk(s2, { t: 'room.spectate', code: st.code });
+    assert.equal(MAX_SPECTATORS, 2);
     const s3 = await pool.player('Watcher3');
     await expectOk(s3, { t: 'room.spectate', code: st.code });
     await joinRoom(s3, st.code);
@@ -863,7 +864,7 @@ describe('websocket lobby', () => {
     await expectError(s4, { t: 'room.spectate', code: loneSt.code }, ERR.ROOM_NOT_FOUND);
   });
 
-  test('the legacy spectator cap option does not limit this fork observer list', async () => {
+  test('a legacy spectator display count of four still admits a fifth viewer', async () => {
     const wide = await startServer({ port: 0, host: '127.0.0.1', quiet: true, maxSpectators: 4, MatchClass: Match });
     const widePool = clientPool(() => `ws://127.0.0.1:${wide.port}/ws`);
     try {
@@ -871,15 +872,19 @@ describe('websocket lobby', () => {
       assert.equal(host.welcome.maxSpectators, 4);
       const st = await createRoom(host);
       assert.equal(st.maxSpectators, 4);
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 4; i++) {
         const watcher = await widePool.player(`Watcher${i}`);
         await expectOk(watcher, { t: 'room.spectate', code: st.code });
         // The seat broadcast waits on AI-handover reconcile, so the watcher's own room.state is the signal it landed.
         await watcher.waitFor('room.state', (s) => s.spectators.some((x) => x.playerId === watcher.id), 8000);
       }
-      const all = await host.waitFor('room.state', (s) => s.spectators.length === 5, 8000);
-      assert.equal(all.spectators.length, 5);
-      assert.equal(all.maxSpectators, 4);
+      const full = await host.waitFor('room.state', (s) => s.spectators.length === 4 && s.maxSpectators === 4, 8000);
+      assert.equal(full.spectators.length, 4);
+      const fifth = await widePool.player('Fifth');
+      await expectOk(fifth, { t: 'room.spectate', code: st.code });
+      const more = await host.waitFor('room.state', s => s.spectators.length === 5, 8000);
+      assert.equal(more.maxSpectators, 4);
+      assert.ok(more.spectators.some(s => s.playerId === fifth.id));
     } finally {
       await widePool.closeAll();
       await wide.close();
@@ -1197,7 +1202,8 @@ describe('websocket lobby', () => {
       return pick([{ t: 'hello', name: pick(['Re', '', 'x'.repeat(20)]) }, { t: 'ping', c: pick([1, 'x']) }, { t: pick(['nope', '__proto__', 'toString']) }, { t: 'room.join', code: pick(junk) }]);
     };
     const okCounts = {};
-    for (let i = 0; i < 500; i++) {
+    // The same seed now explores additional observer-only lobbies before hitting an active player's briefing.
+    for (let i = 0; i < 1200; i++) {
       const k = Math.floor(rnd() * clients.length);
       let c = clients[k];
       if (rnd() < 0.04) { // drop & resume
@@ -1215,13 +1221,14 @@ describe('websocket lobby', () => {
       if (reply.t === 'error') assert.ok(Object.hasOwn(ERR, reply.code), reply.code);
       if (i % 50 === 0) await delay(30); // stay well under the rate limit
     }
-    for (const t of ['room.create', 'room.join', 'room.start', 'room.addBot', 'room.spectate']) assert.ok(okCounts[t] > 0, `fuzz never succeeded at ${t}`);
+    for (const t of ['room.create', 'room.join', 'room.start', 'room.addBot', 'g.infoReady']) assert.ok(okCounts[t] > 0, `fuzz never succeeded at ${t}`);
     // invariants
     const seen = new Set();
     for (const room of srv.lobby.rooms.values()) {
       const humans = room.activeHumans();
       assert.ok(room.hasPeople(), `room ${room.code} has no members`);
-      assert.ok([...humans, ...room.spectators].some(h => h.playerId === room.hostId), `room ${room.code} host is not a member`);
+      const host = humans.find(h => h.playerId === room.hostId) || room.spectatorOf(room.hostId);
+      assert.ok(host && !host.isBot, `room ${room.code} host is not an active member`);
       if (room.mode === 'solo') assert.ok(room.seats.filter(Boolean).length === 1);
       room.seats.forEach((s, i) => { if (s) assert.equal(s.seat, i); });
       for (const h of humans) {
@@ -1231,13 +1238,13 @@ describe('websocket lobby', () => {
         assert.ok(sess, 'seated session exists');
         assert.equal(sess.roomCode, room.code);
       }
-      // Spectators do not occupy a player seat.
-      // Spectators do not occupy a player seat; this fork does not cap the observer list.
+      // No spectators in solo rooms, never also a player (here or elsewhere).
       if (room.mode === 'solo') assert.equal(room.spectators.length, 0, 'no spectator seat in a solo room');
       for (const sp of room.spectators) {
         assert.ok(!seen.has(sp.playerId), 'a spectator is seated (or spectating) twice');
         seen.add(sp.playerId);
-        assert.ok(!room.seatOf(sp.playerId) && room.hostId !== sp.playerId);
+        assert.ok(!room.seatOf(sp.playerId));
+        if (room.hostId === sp.playerId) assert.ok(room.observerHosted);
         assert.equal(srv.registry.byId(sp.playerId)?.roomCode, room.code, 'the spectator\'s session points at its room');
       }
     }

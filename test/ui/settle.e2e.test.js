@@ -50,11 +50,6 @@ describe('settlement layout (#745, headless Chrome)', { skip: !enabled }, () => 
       for (let i = 0; i < 5; i++) {
         for (const el of els) el.blur();
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        // Chrome can start the focus-ring transition on the second frame under load.
-        // Sample the idle decoration only once that transition has actually finished.
-        const rings = els.flatMap(el => el.getAnimations())
-          .filter(a => a instanceof CSSTransition && a.transitionProperty === 'box-shadow');
-        await Promise.all(rings.map(a => a.finished.catch(() => {})));
         if (!els.some((el) => el.matches(':focus'))) break;
       }
       return els.map((el) => {

@@ -13,15 +13,31 @@ import { NET_DEFAULTS } from '../server/net.js';
 import { LOBBY_DEFAULTS } from '../server/lobby.js';
 import { hostWatchdogMs } from '../server/match/host/index.js';
 
-test('official version watchdog follows player decision time and respects explicit host limits', () => {
-  const defaults = lobbyOptionsFrom({ playerDecisionTimeScale: '' });
-  const version = { kind: 'version', ...defaults };
-  assert.equal(hostWatchdogMs(version), 10_000_000);
-  assert.equal(hostWatchdogMs({ ...version, watchdogMs: 1500 }), 1500);
-  assert.equal(hostWatchdogMs({ ...version, kind: 'plugins' }), 10_000);
-  assert.equal(hostWatchdogMs({ ...version, playerDecisionTimeScale: 2 }), 20_000);
-  assert.equal(hostWatchdogMs({ ...version, playerDecisionTimeScale: 0.5 }), 10_000);
-  assert.equal(lobbyOptionsFrom({ playerDecisionTimeScale: 1001 }).playerDecisionTimeScale, 1000);
+test('player decision time is shared with the official version watchdog and explicit limits win', () => {
+  const key = 'SP_PLAYER_DECISION_TIME_SCALE';
+  const before = process.env[key];
+  try {
+    delete process.env[key];
+    const defaults = { kind: 'version', ...lobbyOptionsFrom({}) };
+    assert.equal(defaults.playerDecisionTimeScale, 1000);
+    assert.equal(hostWatchdogMs(defaults), 10_000_000);
+    assert.equal(hostWatchdogMs({ ...defaults, watchdogMs: 1500 }), 1500);
+    assert.equal(hostWatchdogMs({ ...defaults, kind: 'plugins' }), 10_000);
+    process.env[key] = '2';
+    assert.equal(hostWatchdogMs({ kind: 'version', ...lobbyOptionsFrom({}) }), 20_000);
+    const faster = lobbyOptionsFrom({ playerDecisionTimeScale: 0.5 });
+    assert.equal(faster.playerDecisionTimeScale, 0.5);
+    assert.equal(hostWatchdogMs({ kind: 'version', ...faster }), 10_000);
+    for (const raw of [0, -1, 'junk', 1001]) {
+      const warnings = [];
+      const opts = lobbyOptionsFrom({ playerDecisionTimeScale: raw }, { warn: line => warnings.push(line) });
+      assert.equal(opts.playerDecisionTimeScale, 1000);
+      assert.ok(warnings.some(line => line.includes(key)));
+    }
+  } finally {
+    if (before === undefined) delete process.env[key];
+    else process.env[key] = before;
+  }
 });
 
 test('parseEnvLimit: a value from the environment wins, 0 is kept as a real value, junk keeps the default', () => {
@@ -46,13 +62,14 @@ test('the SP_MAX_* variables reach the lobby and net options, and an explicit op
     process.env.SP_MAX_CONNECTIONS = '500';
     process.env.SP_MAX_CONNECTIONS_PER_ADDR = '7';
 
-    assert.deepEqual(lobbyOptionsFrom({}), { maxRooms: 12, maxRoomsPerAddr: 0, playerDecisionTimeScale: 1000 });
+    const { playerDecisionTimeScale } = lobbyOptionsFrom({});
+    assert.deepEqual(lobbyOptionsFrom({}), { maxRooms: 12, maxRoomsPerAddr: 0, playerDecisionTimeScale });
     assert.equal(netOptionsFrom({}).maxConnections, 500);
     assert.equal(netOptionsFrom({}).maxConnectionsPerAddr, 7);
     // a junk value is ignored: the option keeps whatever default net.js / lobby.js has
     assert.equal('maxMatchesPerAddr' in lobbyOptionsFrom({}), false);
     // an explicit startServer() option still wins over the environment
-    assert.deepEqual(lobbyOptionsFrom({ maxRooms: 3 }), { maxRooms: 3, maxRoomsPerAddr: 0, playerDecisionTimeScale: 1000 });
+    assert.deepEqual(lobbyOptionsFrom({ maxRooms: 3 }), { maxRooms: 3, maxRoomsPerAddr: 0, playerDecisionTimeScale });
     assert.equal(netOptionsFrom({ maxConnections: 9 }).maxConnections, 9);
   } finally {
     for (const k of names) {

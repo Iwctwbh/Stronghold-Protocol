@@ -52,7 +52,7 @@ export class MatchRehearsal {
     if (!Array.isArray(inputs) || inputs.length < 2) return null;
     // an AI teammate only: a human's seat under AI 托管 plays the same bot routine, but its prep is not this feature's
     // business (the server rehearses it — same candidates, same comparison)
-    if (!ps.isBot) return null;
+    if (!ps.isBot || ps.privateSeat) return null;
     const host = this.hostId ? this.players.get(this.hostId) : null;
     if (!host || host.isBot || host.left || !host.connected) return null;
     const job = createDelegatedRehearsalJob(this, ps, chosen, plans, inputs, cap, limits);
@@ -64,7 +64,7 @@ export class MatchRehearsal {
     // the candidates as the JSON the browser simulates — the same preview inputs the server would build, so both
     // sides compare the same battles. No `cs`: a missing hash means the official data. A spec that names a content
     // set is refused by the page (public/js/battle/rehearsal.js); plugin rooms never get here (requireCs above).
-    const specs = inputs.map((o) => this._spectatorSpec({
+    const specs = inputs.map(o => this._spectatorSpec({
       spec: buildBattleSpec({ ...o, content: this.battleContent, ...morphBattleOpt(this.rules), version: this.data.config?.version?.id }),
     }));
     // registered (and timed) before the frame goes out: an answer can only name a task the server already holds, and one

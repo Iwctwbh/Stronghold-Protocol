@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
-// SES evaluates confined code. This relaxation belongs only to the simulation Worker, never its parent document.
+// SES evaluates confined code in the simulation and client AI Workers. The parent document retains its own policy.
 export const SIM_WORKER_CSP = "default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'none'";
 
 export function siteCsp(publicDir) {

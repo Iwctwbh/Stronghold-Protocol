@@ -39,14 +39,13 @@
 
 // Polyfills first (older Safari / Firefox ESR): every module evaluated after this one sees them.
 import './ui/compat.js';
-import { attachBrowserBots } from './browserBots.js';
+import { installClientAi } from './clientAi.js';
 import { ReleaseNotesHost } from './ui/releaseNotes.js';
 import { render } from '../vendor/preact.module.js';
 import { useErrorBoundary } from '../vendor/hooks.module.js';
 import { html, UiHosts, Button, MicroLabel, closeAllDialogs } from './ui/components.js';
 import { ConnectionBanner } from './ui/connBanner.js';
 import { ToastHost, toast, toastError, describeError } from './ui/toasts.js';
-import { attachArchive } from './localArchive.js';
 import { net, identity, NetError } from './net.js';
 import { store, useStore, emptyMatch, selectRoute, sessionResetNotice, isSpectating } from './store.js';
 import { data } from './data.js';
@@ -65,7 +64,7 @@ import { isCombatPhase } from './ui/gameLogic/phases.js';
 import { registerImportedAssetWorker } from './assetCache.js';
 import { LoadoutHost } from './screens/loadout.js';
 import { ThemeScreenHost } from './screens/themeScreen.js';
-import { StatsHost, useStatsOpen, loadArchiveViewer } from './screens/stats.js';
+import { StatsHost, useStatsOpen } from './screens/stats.js';
 import { LobbyPluginHost } from './ui/pluginTag.js';
 import { CoveredVersionVote } from './ui/versionVote.js';
 import { installRehearsal } from './battle/rehearsal.js';
@@ -78,6 +77,7 @@ import { recordError, installTrafficMeter } from './diag.js';
 import { installContent, installContentSet, installLobbyPlugins } from './content.js';
 import { cosmetics } from './cosmetics.js';
 import { sanitizeVersions, roomVersion, isDefaultVersion, matchFrameVersion, musicSeason, seasonOf, startupVersion, REGULATION_SEASON } from './versions.js';
+import { acceptedSpectatorSeats } from '../../shared/constants.js';
 
 const RESTORE_GRACE_MS = 1500;
 const JOIN_DELAY_MS = 350;
@@ -188,6 +188,8 @@ function onWelcome(msg) {
     testMode: msg.testMode === true,
     // the official versions the server enables (protocol §2; absent: the switch is off — versions.js)
     versions: sanitizeVersions(msg.versions),
+    // Absent or unusable: null, and the lobby hint falls back to MAX_SPECTATORS (an old server).
+    maxSpectators: acceptedSpectatorSeats(msg.maxSpectators),
   });
   welcomeAt = Date.now();
 
@@ -227,9 +229,6 @@ function onRoomState(msg) {
     return;
   }
   const prevRoom = store.get().room;
-  // Warm the optional reader while connected so a later disconnect does not prevent a local export.
-  // Archive writes are wired at boot and never wait for this import.
-  if (!prevRoom || prevRoom.code !== room.code) void loadArchiveViewer().catch(() => {});
   // A (new) match starts: forget the previous match's state so stale results never show.
   if (room.recoveryRound && !room.inMatch && !prevRoom?.recoveryRound) store.set({ match: emptyMatch() });
   else if (room.inMatch && !(prevRoom && prevRoom.inMatch && prevRoom.code === room.code)) store.set({ match: emptyMatch() });
@@ -267,7 +266,6 @@ function wireNet() {
   });
   net.on('replaced', () => toast(t('该身份已在其他页面登录，本页已断开'), 'warn', { ttl: 6000 }));
   net.on('unhandledError', (err) => toastError(err));
-  attachArchive(net, () => toast(t('本地存档写入失败'), 'warn'));
   net.on('room.state', onRoomState);
   net.on('room.closed', (msg) => {
     backToLobby();
@@ -471,6 +469,7 @@ async function boot() {
   }));
 
   wireNet();
+  installClientAi(net, store);
   installStatsRecorder(store); // follows the match on screen, so a 放弃模拟 can be recorded (ui/stats.js)
   // Register content-set sync before the pref syncs so room.contentReady is always sent before room.loadout / room.diy
   // when entering a room whose modded/version content set is already ready from lobby preview.
@@ -479,7 +478,6 @@ async function boot() {
   installLobbyPlugins({ net, toast });
   // the loadout / 干员持有 / 自选 settings by operator, shown for the data on screen (DESIGN §35.23; a v1 store migrates)
   installSettingsViews();
-  attachBrowserBots(net, store);
   installLoadoutSync({ net });
   installOwnershipSync({ net });
   installDiySync({ net });

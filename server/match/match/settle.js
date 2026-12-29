@@ -136,8 +136,8 @@ export class MatchSettle {
     this.offersDispose();
     this.ended = true;
     this.journal.endedAt = new Date(this.sched.now()).toISOString();
-    this.externalAI?.close();
     this.browserBots?.close();
+    this.externalAI?.close();
     if (this.runner) { try { this.runner.stop(); } catch { /* ignore */ } this.runner = null; }
     this._stopClientCombat();
     this.cancel(this._phaseTimer);
@@ -161,6 +161,8 @@ export class MatchSettle {
       if (this.testReplayable === false) result.testReplayable = false;
     }
     if (this.opts.resumeBytes) result.restored = true;
+    const { t, ...summary } = result;
+    void t;
     result.botOpsExport = this.journal.snapshot();
     try { this.opts.publishJournal?.(result.botOpsExport); } catch (e) { this.reportError('archive journal', e); }
     this.lastResultMsg = result;
@@ -168,9 +170,6 @@ export class MatchSettle {
     try { this.flush(true); } catch (e) { this.reportError('flush', e); }
     // every human still here gets the settlement — the spectator seats the same public rows (none of them their own)
     for (const ps of this._viewers()) this.sendTo(ps.playerId, { ...result, playerId: ps.playerId });
-    const { t, botOpsExport, ...summary } = result;
-    void botOpsExport;
-    void t;
     summary.errors = this.errorCount;
     try { this.onEndFn(summary); } catch (e) { this.reportError('onEnd', e); }
   }

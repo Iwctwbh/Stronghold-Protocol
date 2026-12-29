@@ -1,0 +1,16 @@
+/* Scoped to the local save reader. Statistics and the battle view retain native styles. */
+.archive { min-width: 0; font-size: max(calc(.16 * var(--t)), 12px); overflow-wrap: anywhere; }
+.archive-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .12rem; padding: .1rem 0; border-bottom: 1px solid var(--line); }
+.archive-bar button, .archive-bar input {
+  color: var(--text-hi); background: var(--bg-0); border: 1px solid var(--line); padding: .08rem .12rem;
+  font: inherit; max-width: 100%; min-height: 28px;
+}
+.archive-bar button, .archive-events summary { cursor: pointer; }
+.archive-bar button:hover, .archive-bar .selected { color: var(--mint-500); border-color: currentColor; }
+.archive-bar button:disabled { opacity: .45; cursor: default; }
+.archive-split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: .16rem; margin-top: .14rem; }
+.archive-stage { position: relative; width: 100%; aspect-ratio: 16/9; overflow: hidden; background: var(--bg-0); }
+.archive-events { max-height: 54vh; overflow-y: auto; }
+.archive-events details { border-bottom: 1px solid var(--line); padding: .08rem 0; }
+.archive-events pre { white-space: pre-wrap; }
+@media (max-width: 680px) { .archive-split { grid-template-columns: 1fr; } }

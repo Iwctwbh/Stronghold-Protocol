@@ -22,14 +22,12 @@ export const MAX_SEATS = 4;
 /**
  * Spectator seats of a co-op room (community report #26, owner's decision 2026-10-04) — a remake feature: the official
  * room has 1–4 players and no spectator seat (there only eliminated players and 联防 bystanders watch, research 09 §3.1).
- * A spectator never counts as a player, may not act, and watches like an eliminated player (server/lobby.js spectate,
- * server/match/match/watch.js addSpectator).
+ * A viewer watches like an eliminated player (server/match/match/watch.js addSpectator).
+ * This value remains on the wire for older clients. Admission is independent of the legacy display count.
  */
-/** Legacy default advertised to old clients. This fork accepts any number of spectators and does not enforce it. */
 export const MAX_SPECTATORS = 2;
-
 /**
- * The most spectator seats one server may offer (SP_MAX_SPECTATORS / lobby option `maxSpectators`).
+ * The largest legacy display count (SP_MAX_SPECTATORS / lobby option `maxSpectators`).
  * MAX_SPECTATORS stays the default. 0 is not "spectating off".
  */
 export const SPECTATOR_SEATS_CAP = 8;
@@ -45,7 +43,7 @@ export function acceptedSpectatorSeats(n) {
 }
 
 /**
- * The spectator seats to show or enforce: a configured count, otherwise MAX_SPECTATORS.
+ * The spectator seats to show in the legacy interface: a configured count, otherwise MAX_SPECTATORS.
  * An old server that omits the field, and an unusable value (0, junk, above the cap), both land here.
  * @param {unknown} n
  * @returns {number}
@@ -222,7 +220,7 @@ export const ERR = Object.freeze({
   ALREADY: 'ALREADY',
   TEMP_NOT_EMPTY: 'TEMP_NOT_EMPTY',
   ELIMINATED: 'ELIMINATED',
-  SPECTATOR: 'SPECTATOR',         // a spectator is not allowed to perform this action
+  SPECTATOR: 'SPECTATOR',         // action unavailable while watching
   // room.setPlugins (DESIGN §32): a plugin this server has not installed; one a room cannot switch on in this version
   // (not a cosmetic or content plugin it loads, not of the room's scope, or not allowed by the server owner's
   // plugins/config.json); a requirement missing or out of range, or a load-order cycle; two plugins in conflict; a set

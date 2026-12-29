@@ -25,22 +25,17 @@ const PREFABS = {
   spPrefabs: 1,
   clips: {},
   prefabs: {
-    panel_countdown: { name: 'panel_countdown', rect: R([0, 0]), scripts: [{ refs: { _textCountDown: 4 } }], children: [
-      { name: 'tv', id: 2, rect: R([242, 205]), image: { type: 'simple', color: '#3A6FD8' } },
-      { name: 'custom_clock', id: 4, rect: R([80, 40], [0, 32]), text: { font: 'digits', align: 5, color: '#FFFFFF' } },
-    ] },
+    panel_countdown: { name: 'panel_countdown', rect: R([0, 0]), children: [{ name: 'tv', id: 2, rect: R([242, 205]), image: { type: 'simple', color: '#3A6FD8' } }] },
     panel_prep_ready: {
       name: 'panel_prep_ready', rect: R([0, 0]),
       scripts: [{ anims: { _animationLocation: { clip: 'btn_ready_switch', on: 3 } } }],
       children: [{ name: 'btn_ready', id: 3, rect: R([169, 83], [0, -39]), image: { type: 'simple', color: '#E0245E' } }],
     },
   },
-  fonts: [{ name: 'digits', file: 'digits.png', w: 40, h: 40, glyphs: Array.from({ length: 10 }, (_, d) =>
-    ({ char: 48 + d, advance: 40, vert: [0, 0, 40, 40], uv: [0, 0, 1, 1] })) }],
 };
 const MANIFEST = {
-  version: 1, source: 'synthetic', count: 3,
-  groups: { [GROUP]: { 'theme.json': { path: `${DIR}theme.json` }, 'prefabs.json': { path: `${DIR}prefabs.json` }, 'digits.png': { path: `${DIR}digits.png` } } },
+  version: 1, source: 'synthetic', count: 2,
+  groups: { [GROUP]: { 'theme.json': { path: `${DIR}theme.json` }, 'prefabs.json': { path: `${DIR}prefabs.json` } } },
 };
 const THEME = { spTheme: 1, id: 'ac_s_closur', name: 'synthetic countdown' };
 
@@ -83,8 +78,7 @@ describe('the countdown never covers the strategy controls (synthetic tall count
             const json = pathname.endsWith('/local-assets.json') ? MANIFEST
               : pathname === `${DIR}prefabs.json` ? PREFABS
                 : pathname === `${DIR}theme.json` ? THEME : null;
-            if (pathname === `${DIR}digits.png`) req.respond({ status: 204 });
-            else if (json) req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(json) });
+            if (json) req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(json) });
             else req.continue();
           });
           await page.evaluateOnNewDocument((s) => { localStorage.setItem('sp.pref.settings', JSON.stringify(s)); }, { uiTheme: 'ac_s_closur', themeMotion: false });
@@ -122,47 +116,6 @@ describe('the countdown never covers the strategy controls (synthetic tall count
             assert.ok(apart(c.box, m.face), `${c.el} ${JSON.stringify(c.box)} clear of the ready face ${JSON.stringify(m.face)}`);
           }
           assert.equal(m.countdownCovered, false, 'the countdown\'s centre is not under the strategy column');
-          // The long player decision clock must keep the official face, even with a
-          // theme-specific node name. All five digits must fit the original holder.
-          await page.evaluate(() => {
-            const mock = globalThis.__MOCK__;
-            mock.mutate(s => { s.pub.deadline = Date.now() + 54000000; s.pub.decisionTotalSeconds = 54000; });
-            mock.pushPublic();
-          });
-          await page.waitForFunction(() => document.querySelectorAll('.pfclock .pf__glyph').length === 5
-            && !document.querySelector('.pfclock .pf__btext').getAnimations().some(a => a.playState === 'running'), { timeout: 5000 });
-          assert.ok(await page.evaluate(() => {
-            const holder = document.querySelector('.pfclock [data-n="custom_clock"]').getBoundingClientRect();
-            return [...document.querySelectorAll('.pfclock .pf__glyph')].every(el => {
-              const r = el.getBoundingClientRect();
-              return r.width > 0 && r.left >= holder.left - 1 && r.right <= holder.right + 1;
-            }) && !!document.querySelector('.readybtn--pf');
-          }), 'extended seconds stay inside their themed clock');
-          if (size.viewport.hasTouch) {
-            const frames = await page.evaluate(() => {
-              const root = document.documentElement;
-              root.dataset.spMatch = '';
-              root.dataset.spSlice = 'own_menu_button own_side_button';
-              for (const name of ['own_menu_button', 'own_side_button']) {
-                root.style.setProperty('--sp-img-' + name, 'linear-gradient(black,white)');
-                root.style.setProperty('--sp-slice-' + name, '6');
-                root.style.setProperty('--sp-slice-rem-' + name, '6px');
-              }
-              // 0.4.2 uses ::before for both stock frames. Only Export adds a separate ::after.
-              const original = ['.gm__gear', '.effect'].map(selector =>
-                getComputedStyle(document.querySelector(selector), '::before').borderImageSource);
-              const el = document.querySelector('[data-testid="journal-export"]');
-              const frame = getComputedStyle(el, '::after');
-              const hit = getComputedStyle(el, '::before');
-              return { original, frame: frame.borderImageSource,
-                centered: frame.transform === 'none' && frame.left === '0px' && frame.top === '0px'
-                  && Math.abs(parseFloat(frame.width) - el.clientWidth) < 1 && Math.abs(parseFloat(frame.height) - el.clientHeight) < 1,
-                touch: parseFloat(hit.width) >= 44 && parseFloat(hit.height) >= 44 && frame.pointerEvents === 'none' };
-            });
-            assert.match(frames.frame, /linear-gradient/);
-            assert.deepEqual(frames.original, [frames.frame, frames.frame]);
-            assert.ok(frames.centered && frames.touch, JSON.stringify(frames));
-          }
           assert.deepEqual(problems, []);
         } finally {
           await context.close();

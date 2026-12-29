@@ -290,6 +290,14 @@ export function countdownState(deadline, now, total, warnAt = 10) {
   return { remain, warn: remain <= warnAt, bars, text: String(Math.min(999, remain)).padStart(2, '0'), frac };
 }
 
+/** Only the current round's listed spectator controllers can confirm an all-AI prep. */
+export function spectatorReadyGate(pub, myId) {
+  const gate = pub?.roundReady;
+  if (pub?.phase !== PHASE.PREP || !gate || gate.round !== pub.round
+    || !Array.isArray(gate.controllers) || !gate.controllers.includes(myId) || !Array.isArray(gate.ready)) return null;
+  return { round: gate.round, ready: gate.ready.includes(myId), count: gate.ready.length, total: gate.controllers.length };
+}
+
 /**
  * Nominal length (s) of the current timed phase from data/config.json, or null when unknown/untimed.
  * @param {any} pub m.public

@@ -166,10 +166,8 @@ export async function startServer(opts = {}) {
   // when one beyond 第二期下半 is enabled — the match hosts their rooms play in (counted apart from the plugin hosts)
   // (the test options of matchHost apply to both pools, but never the version pool's kind or its own SP_MAX_VERSION_HOSTS)
   const versionHosts = versions.nonDefault.length
-    ? createMatchHosts({ contents: versions, log, options: {
-      transport, ...(opts.matchHost || {}), kind: 'version', maxWorkers: Math.max(1, versionCfg.maxHosts),
-      playerDecisionTimeScale: playerDecisionScaleFrom(opts),
-    } })
+    ? createMatchHosts({ contents: versions, log, options: { transport, ...(opts.matchHost || {}),
+      kind: 'version', maxWorkers: Math.max(1, versionCfg.maxHosts), playerDecisionTimeScale: playerDecisionScaleFrom(opts) } })
     : null;
   log.info(`[versions] enabled: ${versions.ids.map((id) => `${id} (${t(/** @type {any} */ (versionById(id)).label)}${id === versions.defaultId ? ', default' : ''})`).join(', ')}`);
   const simPool = createRoomWorkerPool({ data });
@@ -288,6 +286,7 @@ export async function startServer(opts = {}) {
         setTimeout(() => { server.closeAllConnections?.(); }, 500).unref();
       });
       try { wss.close(); } catch { /* ignore */ }
+      await Promise.allSettled(lobby.pendingArchives);
     })();
     return closing;
   }

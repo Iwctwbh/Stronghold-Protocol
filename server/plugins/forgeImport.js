@@ -385,9 +385,7 @@ function openValidationView({ root, dataDir, pluginsDir, stage }) {
       try { st = fs.statSync(abs); } catch { return; }
       if (!st.isDirectory()) return;
       if (!fs.existsSync(path.join(abs, PLUGIN_MANIFEST))) return;
-      // Directories on Windows may be linked as junctions without the elevated privilege required for file
-      // symlinks. They have the same lstat().isSymbolicLink() semantics for the registry's containment checks.
-      fs.symlinkSync(abs, dest, process.platform === 'win32' ? 'junction' : 'dir');
+      fs.symlinkSync(abs, dest);
     };
     if (pluginsDir && fs.existsSync(pluginsDir)) {
       for (const name of fs.readdirSync(pluginsDir)) take(name, path.join(pluginsDir, name));

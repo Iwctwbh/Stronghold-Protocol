@@ -113,8 +113,7 @@ export class MatchBoss {
         bossId,
       };
       if (this.clientCombat) return { fieldId, kind: hidden ? 'hidden' : 'boss', players: g.map((p) => p.playerId), opts: bopts, battle: null, live: true };
-      this._journalBattleOptions(bopts, { poolHp: this.bossPool.hp, poolMax: this.bossPool.maxHp });
-      const battle = this.newBattle(bopts);
+      const battle = this.newBattle(bopts, { record: true });
       try {
         battle.on('enemyLeak', (ctx) => this._bossLeak(ctx && ctx.enemy), { priority: -1000, owner: 'match' });
         // leader "扣除目标生命" effects (boss_7 Doom, 斥退 …: server/sim/content/bosses.js lpLoss) hit the team pool
@@ -557,22 +556,14 @@ export class MatchBoss {
     // whose LocalBossPool follows b.pool
     if (this.fields.some((f) => f.cc)) { this._broadcastPool(false); this._bossPublic(); }
     else if (runner.ticks % 6 === 0) {
-      this._recordServerBossPool();
+      this.journal.serverBossPool();
       this.markPublic();
     }
     if (runner.ticks % 30 === 0) this.flush();
   }
 
-  _recordServerBossPool() {
-    if (!this.bossPool) return;
-    const { hp, byPlayer } = this.bossPool;
-    const acked = Object.fromEntries(this.fields.map(field => [field.fieldId,
-      field.players.reduce((total, id) => total + (byPlayer.get(id) ?? 0), 0)]));
-    this.journal.bossPool({ hp, teamLp: this.teamLp, acked }, this.fields);
-  }
-
   _finalDone(runner, hidden) {
-    if (!this.fields.some(f => f.cc)) this._recordServerBossPool();
+    if (!this.fields.some(f => f.cc)) this.journal.serverBossPool();
     this._finishFinal(hidden, (f) => runner.resultOf(f));
   }
 

@@ -60,7 +60,6 @@ describe('界面主题 (headless Chrome)', { skip: !ENABLED && 'set SP_E2E=1 (an
     ]));
 
     const page = await browser.newPage();
-    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
     await page.setViewport({ width: 1280, height: 800 });
     const problems = [];
     page.on('console', (msg) => { if (msg.type() === 'error') problems.push(`console: ${msg.text()}`); });
@@ -101,9 +100,7 @@ describe('界面主题 (headless Chrome)', { skip: !ENABLED && 'set SP_E2E=1 (an
     );
     assert.deepEqual(await dialogX(), ['1', '6', '5'], 'the stored pack keeps its dialog ✕');
 
-    // Start the short boot animation after the persisted theme has loaded. Waiting for
-    // networkidle during BATTLE_CHECK can miss the entire banner on a slow renderer.
-    await page.evaluate(() => globalThis.__MOCK__.setPhase('BATTLE_CHECK'));
+    await page.goto(`${base}/dev/game-mock.html?shot=1&phase=BATTLE_CHECK`, { waitUntil: 'networkidle0', timeout: 60000 });
     // 协议启动 shows its own screen only once that art is in (ui/protocolBoot.js); otherwise the plate falls back to the
     // phase strip (game.js THEME_PLATE). Either carries data-banner="gameStart" and must show the theme's picture.
     await page.waitForSelector('.pboot[data-banner="gameStart"], .pbanner[data-banner="gameStart"]', { timeout: 15000 });

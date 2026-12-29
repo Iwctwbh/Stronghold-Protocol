@@ -18,24 +18,16 @@ import { botPickDiy, checkDiyBring, defaultDiyBring } from '../../../shared/diyB
 export class MatchPhases {
   enterInfoCheck() {
     this.phase = PHASE.INFO_CHECK;
-    const bots = this.order.filter(ps => ps.botControlled);
-    for (const ps of bots) ps.infoReady = true;
-    // solo: no time limit (the player confirms); co-op: the official 25 s guard
+    // The delegated choice and all skill picks share the briefing deadline.
     this.setDecisionDeadline(this.soloUntimed ? 0 : this.gd.timer('infoCheck'), () => this.enterBandDraft());
-    const first = bots[0];
-    if (first && this.bondChoice?.picked === null) {
-      const pending = () => this.phase === PHASE.INFO_CHECK && this.bondChoice?.picked === null;
-      const proposal = { kind: 'briefing', valid: pending, complete: () => !pending(),
-        fallback: () => { this.pickBotBondGroup(first); this.maybeEndInfo(); } };
-      if (!bots.some(ps => this.browserBots?.start(ps, proposal))) {
-        this.pickBotBondGroup(first);
-        this.preselectBondGroup();
-      }
-    } else if (!bots.length) {
-      // 规程 solo: the official 1/3 确认本局信息 opens with the first group already activated; the player may switch until
-      // 准备就绪 (the owner's recording of 2026-11-30, 0:04 – 0:36: left group lit at once, right, left again)
-      this.preselectBondGroup();
+    const pending = this.browserBots?.startBriefing();
+    for (const ps of this.order) if (ps.botControlled) {
+      if (!pending) this.pickBotBondGroup(ps);
+      ps.infoReady = true;
     }
+    // 规程 solo: the official 1/3 确认本局信息 opens with the first group already activated; the player may switch until
+    // 准备就绪 (the owner's recording of 2026-11-30, 0:04 – 0:36: left group lit at once, right, left again)
+    if (!pending) this.preselectBondGroup();
     this.markPublic();
     for (const ps of this.order) this.markPrivate(ps);
     this.flush(true);
@@ -107,7 +99,6 @@ export class MatchPhases {
     this.bannedChess = banned;
     this.pool = pool;
     choice.picked = idx;
-    if (this.browserBots) this.later(0, () => this.maybeEndInfo());
     for (const [i, p] of this.order.entries()) {
       p.diyStock = stocks[i].stock;
       p.diyBanned = stocks[i].banned;
@@ -118,7 +109,6 @@ export class MatchPhases {
 
   maybeEndInfo() {
     if (this.phase !== PHASE.INFO_CHECK || this.setupVote || this._infoAdvanceTimer) return;
-    if (this.bondChoice?.picked === null && [...(this.browserBots?.windows.values() ?? [])].some(w => w.decision.kind === 'briefing')) return;
     if (this.browserBots?.startLoadouts()) return;
     if (this.order.every((p) => p.isBot || p.left || p.infoReady)) {
       this.setDeadline(0);
@@ -180,8 +170,10 @@ export class MatchPhases {
     return d.order[d.idx] ?? null;
   }
 
-  /** Real ms of the current seat's strategy-draft turn. */
-  bandTurnMs() { return this.scaled(this.decisionSeconds(BAND_TURN_SECONDS, this.players.get(this.draftTurn())) * 1000); }
+  /** Real ms of the active seat's turn, shared by the scheduler and draft view. */
+  bandTurnMs() {
+    return this.scaled(this.decisionSeconds(BAND_TURN_SECONDS, this.players.get(this.draftTurn())) * 1000);
+  }
 
   startDraftTurn() {
     const d = this.draft;
@@ -422,10 +414,7 @@ export class MatchPhases {
     this.phase = PHASE.CUSTOM_CHECK;
     this.setDecisionDeadline(this.soloUntimed ? 0 : this.gd.customCheckSeconds(), () => this.finishCustomCheck(true));
     for (const ps of this.order) {
-      if (!ps.botControlled) continue;
-      const fallback = () => { this._applyDiyBring(ps, this._diyChoice(ps)); this.maybeEndCustom(); };
-      if (!this.browserBots?.start(ps, { kind: 'recruit', valid: () => this.phase === PHASE.CUSTOM_CHECK && ps.diyBring == null,
-        complete: () => ps.diyBring != null, fallback })) this._applyDiyBring(ps, this._diyChoice(ps));
+      if (ps.botControlled && !this.browserBots?.startRecruit(ps)) this._applyDiyBring(ps, this._diyChoice(ps));
     }
     this.markPublic();
     for (const ps of this.order) this.markPrivate(ps);

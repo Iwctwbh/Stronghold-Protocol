@@ -11,7 +11,6 @@ import { MatchEnemies } from './matchEnemies.js';
 import { LoadoutButton } from '../screens/loadout.js';
 import { UnofficialMark, VersionTag } from './pluginTag.js';
 import { SetupReroll } from './setupReroll.js';
-import { JournalControls } from './operationJournal.js';
 import { StagePreview, stagePreviewChoice } from './stagePreview.js';
 import { ReadyCards } from './readyCards.js';
 import { phaseTotalSeconds, pregameStepCount, pregameStepIndex } from './gameLogic.js';
@@ -77,7 +76,7 @@ export function RegulationBriefing({ pub, gd, room, solo, info, players, me, rea
         </div>
       </aside>
     </div>
-    <${SetupReroll} pub=${pub}><${JournalControls} location="setup" /><//>
+    <${SetupReroll} pub=${pub} />
     <${ExitModal} open=${exit} onClose=${() => setExit(false)} solo=${solo} />
     <${MatchBondDialog} dimUnowned=${false} bondId=${bondId} onClose=${() => setBondId(null)} priv=${priv} banned=${info.banned} off=${info.sets.off.has(bondId)} coreAbsent=${regulationCoreAbsent(info, bondId)} />
   </div>`;

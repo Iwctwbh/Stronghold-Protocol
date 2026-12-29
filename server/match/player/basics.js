@@ -79,10 +79,10 @@ export class PlayerBasics {
    * Replace the operator loadout (DESIGN §16) — and, when `ops` is given, the per-operator 潜能 / 练度 (0.2.2; null = none
    * set, undefined = unchanged) — after re-checking them against this match's data. Accepts the checked form
    * `{ id: { skill, module|null } }` or raw `room.loadout` entries, and the checked or raw `ops`. Returns false (nothing
-   * changes) when either does not fit the data. The briefing driver may submit skills for a delegated bot.
+   * changes) when either does not fit the data. Delegated bots may pick skills at briefing.
    * @param {any} loadout
    * @param {any} [ops]
-   * @param {{ merge?: boolean, delegatedSkills?: boolean }} [opts] merge overlays named operators (prepLoadout)
+   * @param {{ merge?: boolean, delegatedSkills?: boolean }} [opts] merge overlays the named operators onto the current loadout (prepLoadout)
    * @returns {boolean}
    */
   setLoadout(loadout, ops = undefined, opts = undefined) {

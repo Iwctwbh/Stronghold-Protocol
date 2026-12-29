@@ -97,7 +97,9 @@ export class MatchClientCombat {
   }
 
   /**
-   * b.start of a field for one recipient. A field player can see their own funds.
+   * b.start of a field for one recipient (`watch`: not a player of the field). Whoever is not one of the field's players
+   * — a spectator seat, an eliminated player, a living teammate watching from another field (PR #971) — gets the spec
+   * without the players' funds (_spectatorSpec); everything a battle reads stays, so the replica plays the same battle.
    */
   _startMsg(f, pid, { watch = false } = {}) {
     const outsider = this.spectators.has(pid) || !(Array.isArray(f.players) && f.players.includes(pid));

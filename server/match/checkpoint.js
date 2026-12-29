@@ -1,4 +1,6 @@
-// Only official matches, at a quiescent PREP boundary. Never deserialize client bytes.
+// Official matches at a quiescent PREP boundary. Browser saves use the portable
+// codec. Only a server-authenticated legacy save may reach the V8 decoder.
+import { PHASE } from '../../shared/constants.js';
 import { packState, unpackState } from '../portableCheckpoint.js';
 import { deserialize } from 'node:v8';
 import { rngFromState } from '../sim/rng.js';
@@ -46,6 +48,10 @@ function translate(value, ids, visited = new Set()) {
 
 export function resumePrep(m, bytes) {
   const state = bytes.startsWith('SP3:') ? unpackState(bytes) : deserialize(Buffer.from(bytes, 'base64'));
+  if (!(state.pool instanceof Map) || !Array.isArray(state.banned) || !(state.debt instanceof Map)
+    || state.seats.length !== m.order.length || !state.seats.some(row => row?.alive)
+    || state.seats.some((row, i) => row?.seat !== m.order[i].seat || !(row.board instanceof Map)
+      || !Array.isArray(row.hand) || !Array.isArray(row.shop?.slots))) throw Error('invalid match checkpoint');
   const ids = new Map(m.order.map((ps, i) => [state.seats[i].playerId, ps.playerId]));
   translate(state, ids);
   for (const k of keys) m[k] = state.fields[k];
@@ -63,10 +69,11 @@ export function resumePrep(m, bytes) {
       if (omit.has(k) || typeof ps[k] === 'function') throw Error('invalid seat field');
     }
     Object.assign(ps, row, { playerId, name, isBot, privateSeat: absent, connected, autoplay: false,
-      ready: isBot, left: state.seats[i].left });
+      ready: isBot && m.opts.resumeBoundary === 'ready', left: row.left });
     ps.diyStock = Object.assign(new DiyStock(), ps.diyStock);
     ps.gd = ps._diyRecords?.size ? diyGameData(m.gd, ps._diyRecords) : m.gd;
     ps.dirty();
   });
-  m.resumeReady();
+  m.phase = PHASE.PREP;
+  m.openPrep(m.alivePlayers(), m.opts.resumeBoundary);
 }

@@ -1,68 +1,13 @@
+// Each assigned seat owns one decision window. The browser returns player intents,
+// never a changed board. Upstream handlers keep the economy, pool and turn rules.
 import { randomUUID } from 'node:crypto';
 import { ERR, PHASE } from '../../shared/constants.js';
-import { C2S, DIRS, validateC2S } from '../../shared/protocol.js';
-import { AI_API, isPlacementDiagnostic } from '../../shared/roomAi.js';
-import { DEFAULT_VERSION } from '../../shared/versions.js';
-import { bountyCard } from './choices.js';
+import { isPlacementDiagnostic } from '../../shared/roomAi.js';
+import { battleReport, commandAllowed, observation, verbs } from './browserObservation.js';
+import { OK, fail } from './match/common.js';
 
-const verbs = {
-  briefing: ['g.bondGroup'],
-  loadout: ['g.aiLoadout'],
-  recruit: ['g.diyBring'],
-  band: ['g.band', 'g.bandSkip', 'g.bandFocus'],
-  card: ['g.choice'],
-  offer: ['g.offer', 'g.offerRefresh'],
-  prep: ['g.buy', 'g.sell', 'g.move', 'g.refresh', 'g.freeze', 'g.levelUp', 'g.equip', 'g.unequip', 'g.art',
-    'g.destroy', 'g.reward', 'g.choice', 'g.command', 'g.commandChoice', 'g.ready'],
-};
-const publicFields = 'phase round modeId difficulty stageId factions disabledBonds drawnDisabledBonds bannedChess bondDraw bossId bossRound hiddenRound bossPairs players draft sp teamLp uniteResult setupRevision bondChoice diyCheck lastRound'.split(' ');
-const seatFields = 'playerId seat lp ready funds bandId command commandDraft canReady personalChoice shop hand temp stashCount board prepMapChars deployCap deployCount bonds effects nextEnemies loadout ops standIns diy diyBanned diyBring bossMate stats'.split(' ');
-const pick = (value, fields) => Object.fromEntries(fields.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]]));
-const ok = Object.freeze({ ok: true });
-
-function observation(m, window, feedback, battle) {
-  const { bot, decision, request, id, until, remaining, bundle } = window;
-  const kind = decision.kind;
-  const pub = m.publicView();
-  const own = pick(bot.privateView(), seatFields);
-  const state = pick(pub, publicFields);
-  if (pub.hiddenRound != null && pub.round >= pub.hiddenRound && pub.hiddenBossId) state.hiddenBossId = pub.hiddenBossId;
-  if (Array.isArray(pub.offers)) state.offers = pub.offers.map(offer => ({ ...offer, seats: offer.seats.filter(s => s.playerId === bot.playerId) }));
-  const context = { kind, window: id, match: m.roomCode + ':' + (m.opts.matchNo ?? 1), gameVersion: m.gd.config.version?.id ?? DEFAULT_VERSION, actions: verbs[kind],
-    // Infinity would become null on the wire. Older strategies expect a numeric budget.
-    ...(until === Infinity ? { untimed: true, budgetMs: 0x7fffffff } : { budgetMs: Math.max(0, until - m.sched.now()) }),
-    remaining, forecastEnabled: m.opts.botForecast !== false, operationIntervalMs: 0 };
-  if (kind === 'band') context.bands = m.gd.bandIds().filter(band => !m.bandTaken(band, bot.playerId));
-  if (kind === 'recruit') own.diyBanned = m._diyBannedSlots(bot);
-  if (kind === 'prep' || kind === 'card') {
-    own.side = m.deployFieldOf(bot);
-    own.scouted = m.alivePlayers().filter(ps => ps !== bot).map(ps => {
-      const { units, side, nextEnemies } = m.prepFieldMeta(ps);
-      return { playerId: ps.playerId, units: units.filter(unit => unit.ownerId === ps.playerId), side, nextEnemies };
-    });
-    own.deployTiles = Array.from(bot.deployMap(), ([key, type]) => {
-      const [row, col] = key.split(',').map(Number);
-      return { row, col, type };
-    });
-    own.activeBounties = (bot.bounties ?? []).map(({ id, card, roundsLeft }) => ({
-      id, roundsLeft: roundsLeft >= 90 ? null : roundsLeft, card: bountyCard(bot.gd, card),
-    }));
-  }
-  const frame = { v: AI_API, id: request, strategy: pick(bundle, ['id', 'name', 'version', 'build']),
-    context, public: state, own, ...(feedback && { feedback }), ...(battle && { battle }) };
-  // Optional view fields are omitted across both Node IPC and WebSocket transports.
-  return JSON.parse(JSON.stringify(frame));
-}
-
-function commandAllowed(kind, action) {
-  const allowed = action && verbs[kind]?.includes(action.t) && validateC2S(action) === null
-    && Object.keys(action).every(key => key === 't' || (key !== '$optional' && Object.hasOwn(C2S[action.t], key)))
-    && (action.t !== 'g.ready' || action.ready === true);
-  if (!allowed || action.t !== 'g.move') return allowed;
-  const to = action.to;
-  const keys = to.area === 'board' ? ['area', 'row', 'col', 'dir'] : ['area', 'idx'];
-  return Object.keys(to).every(key => keys.includes(key)) && (!Object.hasOwn(to, 'dir') || DIRS.includes(to.dir));
-}
+const MAX_ACTIONS = 64;
+const PICK_MS = 5000;
 
 export class BrowserBotDriver {
   constructor(match, config) {
@@ -71,43 +16,26 @@ export class BrowserBotDriver {
     this.windows = new Map();
     this.unavailable = new Set();
     this.results = new Map();
-    this.loadoutRevision = null;
   }
 
-  start(bot, decision) {
+  // A regulation briefing has one shared choice. Skill picks are independent,
+  // once per delegated seat per revision, after that choice is settled.
+  startBriefing() {
     const m = this.match;
-    const assignment = this.bySeat.get(bot.seat);
-    if (!bot.isBot || !bot.alive || !assignment || this.unavailable.has(assignment.playerId)
-        || !verbs[decision.kind] || m.ended || m.disposed) return false;
-    const old = this.windows.get(bot.seat);
-    if (old && old.decision.valid()) {
-      // Concurrent plugin offers have distinct sequence keys. A nonblocking
-      // one can also overlap the only scheduled card/prep turn of the phase.
-      if (decision.kind === 'offer' && old.decision.kind !== 'offer') return false;
-      if (old.decision.kind === 'offer' && decision.key !== old.decision.key) {
-        (old.pending ??= new Map()).set(decision.key ?? decision.kind, decision);
-      }
-      return true;
-    }
-    // An unanswered request is still executing. Stop that Worker before the
-    // next window so a late error cannot hand the new decision back to the host.
-    if (old) this.finish(old, old.request ? 'superseded' : undefined);
-    const now = m.sched.now();
-    const deadline = decision.deadline || m.deadline;
-    const phaseLeft = deadline > 0 ? Math.max(0, deadline - now) : Infinity;
-    // Prep shares the room's deadline, including the single-human untimed case.
-    const budget = decision.kind === 'prep' ? phaseLeft : Math.min(5000, phaseLeft);
-    if (budget < 1) return false;
-    const window = { ...assignment, bot, decision, id: randomUUID(), until: now + budget, remaining: 64 };
-    this.windows.set(bot.seat, window);
-    if (Number.isFinite(window.until)) this.armTimeout(window);
-    this.send(window);
-    return true;
+    if (m.bondChoice?.picked !== null) return false;
+    const revision = m.setupRevision;
+    const valid = () => m.phase === PHASE.INFO_CHECK && m.setupRevision === revision && m.bondChoice?.picked === null;
+    return m.order.some(bot => this.start(bot, {
+      kind: 'briefing', valid, complete: () => !valid(),
+      fallback: () => m.pickBotBondGroup(bot),
+      settled: () => m.later(0, () => m.maybeEndInfo()),
+    }));
   }
 
   startLoadouts() {
     const m = this.match;
     const revision = m.setupRevision;
+    if (this.hasWindow('briefing')) return true;
     if (this.loadoutRevision !== revision) {
       this.loadoutRevision = revision;
       for (const bot of m.order) {
@@ -117,139 +45,168 @@ export class BrowserBotDriver {
           valid: () => m.phase === PHASE.INFO_CHECK && m.setupRevision === revision && !submitted,
           complete: () => submitted,
           setSkills: entries => {
-            if (m.setupVote) return { error: ERR.WRONG_PHASE };
-            if (!bot.setLoadout(entries, undefined, { delegatedSkills: true })) return { error: ERR.BAD_TARGET };
+            if (m.setupVote) return fail(ERR.WRONG_PHASE);
+            if (!bot.setLoadout(entries, undefined, { delegatedSkills: true })) return fail(ERR.BAD_TARGET);
             submitted = true;
             m.markPrivate(bot);
-            return ok;
+            return OK;
           },
-          fallback: () => {},
+          fallback: () => {}, // keep the current loadout
           settled: () => m.later(0, () => m.maybeEndInfo()),
         });
       }
     }
-    return [...this.windows.values()].some(w => w.decision.kind === 'loadout' && w.decision.valid());
+    return this.hasWindow('loadout');
   }
 
-  armTimeout(window) {
+  hasWindow(kind) {
+    for (const w of this.windows.values()) if (w.decision.kind === kind && w.decision.valid()) return true;
+    return false;
+  }
+
+  startRecruit(bot) {
     const m = this.match;
-    m.cancel(window.timer);
-    window.timer = m.later(window.until - m.sched.now(), () => this.finish(window, 'timeout'));
+    if (!this.bySeat.has(bot.seat)) return false;
+    // Use the same roster as the built-in picker so the strategy can name legal slots.
+    if (!Object.keys(bot.diy ?? {}).length) bot.synthesizeBotRoster(m._diyOff(), m.gd.diyBringLimits);
+    return this.start(bot, {
+      kind: 'recruit',
+      valid: () => m.phase === PHASE.CUSTOM_CHECK && bot.diyBring == null,
+      complete: () => bot.diyBring != null,
+      fallback: () => { m._applyDiyBring(bot, m._diyChoice(bot)); m.maybeEndCustom(); },
+    });
   }
 
-  send(window, feedback) {
-    window.request = randomUUID();
-    window.feedback = feedback;
-    const { playerId, seat, id, bundle } = window;
-    this.match.sendTo(playerId, { t: 'm.aiDecision', seat, window: id, build: bundle.build,
-      observation: observation(this.match, window, feedback, this.results.get(seat)) });
+  start(bot, decision) {
+    const m = this.match;
+    const assignment = this.bySeat.get(bot.seat);
+    if (!assignment || !bot.isBot || bot.privateSeat || !bot.alive || this.unavailable.has(assignment.playerId)
+      || m.ended || m.disposed || !Object.hasOwn(verbs, decision.kind) || !decision.valid()) return false;
+
+    const previous = this.windows.get(bot.seat);
+    if (previous?.decision.valid()) {
+      // Plugin windows are distinguished by sequence, including equal offer ids.
+      // Preserve a queued prep/card turn when a non-blocking offer overlaps it.
+      if (previous.decision.kind !== 'offer') return decision.kind === previous.decision.kind;
+      if (previous.decision.key !== decision.key) previous.pending.set(decision.key ?? decision.kind, decision);
+      return true;
+    }
+    if (previous) this.finish(previous, previous.request ? 'superseded' : undefined);
+
+    const now = m.sched.now();
+    const deadline = decision.deadline ?? m.deadline;
+    const phaseEnd = deadline > 0 ? deadline : Infinity;
+    const until = decision.kind === 'prep' ? phaseEnd : Math.min(phaseEnd, now + PICK_MS);
+    if (until <= now) return false;
+    const w = { ...assignment, bot, decision, until, remaining: MAX_ACTIONS, id: randomUUID(), pending: new Map() };
+    this.windows.set(bot.seat, w);
+    if (Number.isFinite(until)) w.timer = m.later(until - now, () => this.finish(w, 'timeout'));
+    this.send(w);
+    return true;
+  }
+
+  send(w, feedback) {
+    w.request = randomUUID();
+    w.feedback = feedback;
+    const frame = observation(this.match, w, feedback, this.results.get(w.seat));
+    this.match.sendTo(w.playerId, { t: 'm.aiDecision', seat: w.seat, window: w.id, build: w.bundle.build, observation: frame });
   }
 
   receive(playerId, { seat, id, action, placement, failure }) {
-    const window = this.windows.get(seat);
     const m = this.match;
-    if (!window || window.playerId !== playerId || window.request !== id || this.unavailable.has(playerId)) return { error: ERR.BAD_TARGET };
-    if (m.ended || m.disposed || !window.bot.isBot || !window.decision.valid() || m.sched.now() >= window.until) {
-      this.finish(window, 'timeout');
-      return { error: ERR.WRONG_PHASE };
+    const w = this.windows.get(seat);
+    if (!w?.request || w.request !== id || w.playerId !== playerId || this.unavailable.has(playerId)) return fail(ERR.BAD_TARGET);
+    if (m.disposed || m.ended || !w.bot.isBot || !w.decision.valid() || m.sched.now() >= w.until) {
+      this.finish(w, 'timeout');
+      return fail(ERR.WRONG_PHASE);
     }
-    window.request = null;
+
+    // Consume the id before any game callback. Rejected intents also use one attempt.
+    w.request = null;
     if (action === null) {
       const detail = typeof failure === 'string' && failure.length <= 160 ? failure : null;
-      this.finish(window, detail ? 'error' : 'yield', detail);
-      return ok;
+      this.finish(w, detail ? 'error' : 'yield', detail);
+      return OK;
     }
-    window.remaining -= 1;
-    const metadata = { actor: 'client-ai', operatorId: playerId, build: window.bundle.build, strategy: window.bundle.id };
-    const at = { round: m.round, phase: m.phase, time: m.sched.now(), stageId: m.stageId,
-      field: window.decision.kind === 'prep' ? m.deployFieldOf(window.bot) : null };
-    const allowed = commandAllowed(window.decision.kind, action);
-    let result = { error: ERR.BAD_MSG };
-    if (allowed) {
-      result = action.t === 'g.aiLoadout'
-        ? m.journal.observe(window.bot, metadata, action, () => window.decision.setSkills(action.entries))
-        : m._handleSeatIntent(window.bot, action, metadata);
-    }
-    if (window.decision.kind === 'prep' && allowed && window.bot.isBot) {
-      if (action.t === 'g.ready' && !result.error) {
-        m.journal.placement(window.bot, metadata, isPlacementDiagnostic(placement) ? placement : null, at);
-      } else if (action.t === 'g.move' && result.error) {
-        m.journal.rejectedMove(window.bot, metadata, action, result.error);
-      }
-    }
-    if (window.decision.complete() || !window.decision.valid()) this.finish(window);
-    else if (!window.remaining) this.finish(window, 'limit');
-    else {
-      const feedback = result.error ? { error: result.error } : ok;
-      const respond = () => {
-        if (this.windows.get(seat) !== window) return;
-        window.responseTimer = null;
-        if (!window.decision.valid()) this.finish(window);
-        else if (m.sched.now() >= window.until) this.finish(window, 'timeout');
-        else this.send(window, feedback);
-      };
-      respond();
-    }
-    return ok;
+    w.remaining--;
+    const result = this.apply(w, action, placement);
+    if (this.windows.get(seat) !== w) return OK;
+    if (w.decision.complete() || !w.decision.valid()) this.finish(w);
+    else if (!w.remaining) this.finish(w, 'limit');
+    else if (m.sched.now() >= w.until) this.finish(w, 'timeout');
+    else this.send(w, result.error ? { error: result.error } : OK);
+    return OK;
   }
 
-  finish(window, reason, detail = null) {
-    if (this.windows.get(window.seat) !== window) return;
+  apply(w, action, placement) {
     const m = this.match;
-    this.windows.delete(window.seat);
-    m.cancel(window.timer);
-    m.cancel(window.responseTimer);
-    m.sendTo(window.playerId, { t: 'm.aiDecisionEnd', seat: window.seat, window: window.id, ...(reason && { reason }) });
-    if (reason && !m.ended && !m.disposed && window.bot.isBot && window.decision.valid()) {
-      if (reason !== 'yield' || window.decision.kind !== 'loadout') {
-        m.journal.record(window.bot, { actor: 'system', kind: 'clientFallback', reason, strategy: window.bundle.id,
+    const { bot, decision, playerId, bundle } = w;
+    if (!commandAllowed(decision, action)) return fail(ERR.BAD_MSG);
+    const actor = { actor: 'client-ai', operatorId: playerId, build: bundle.build, strategy: bundle.id };
+    if (action.t === 'g.aiLoadout') {
+      return m.journal.observe(bot, actor, action, () => decision.setSkills(action.entries));
+    }
+    const at = action.t === 'g.ready' && { round: m.round, phase: m.phase, time: m.sched.now(),
+      stageId: m.stageId, field: m.deployFieldOf(bot) };
+    const result = m._handleSeatIntent(bot, action, actor);
+    if (at && !result.error) m.journal.placement(bot, actor, isPlacementDiagnostic(placement) ? placement : null, at);
+    if (action.t === 'g.move' && result.error) m.journal.rejectedMove(bot, actor, action, result.error);
+    return result;
+  }
+
+  finish(w, reason, detail = null) {
+    if (this.windows.get(w.seat) !== w) return;
+    const m = this.match;
+    this.windows.delete(w.seat);
+    m.cancel(w.timer);
+    m.sendTo(w.playerId, { t: 'm.aiDecisionEnd', seat: w.seat, window: w.id, ...(reason && { reason }) });
+    if (m.ended || m.disposed || !w.bot.isBot) return;
+    if (reason && w.decision.valid()) {
+      if (reason !== 'yield' || w.decision.kind !== 'loadout') {
+        m.journal.record(w.bot, { actor: 'system', kind: 'clientFallback', reason, strategy: w.bundle.id,
           ...(detail && { detail }) });
       }
-      window.decision.fallback();
+      w.decision.fallback();
     }
-    if (!m.ended && !m.disposed) window.decision.settled?.();
-    if (window.pending && !m.ended && !m.disposed) m.later(0, () => {
-      for (const next of window.pending.values()) {
-        if (m.ended || m.disposed || !window.bot.isBot) return;
-        if (next.valid() && !this.start(window.bot, next)) next.fallback();
+    w.decision.settled?.();
+    if (w.pending.size) m.later(0, () => {
+      for (const next of w.pending.values()) {
+        if (m.ended || m.disposed || !w.bot.isBot) return;
+        if (next.valid() && !this.start(w.bot, next)) next.fallback();
       }
     });
   }
 
   releaseSeat(seat) {
-    const window = this.windows.get(seat);
-    if (window) this.finish(window, 'handover');
     this.bySeat.delete(seat);
     this.results.delete(seat);
+    const w = this.windows.get(seat);
+    if (w) this.finish(w, 'handover');
   }
 
   disconnect(playerId) {
     this.unavailable.add(playerId);
-    for (const window of this.windows.values()) if (window.playerId === playerId) this.finish(window, 'disconnect');
+    for (const w of this.windows.values()) if (w.playerId === playerId) this.finish(w, 'disconnect');
   }
 
   reconnect(playerId, resumed = false) {
     this.unavailable.delete(playerId);
     if (!resumed) return;
-    // A replacement socket can bypass onDisconnect. Reissue only unanswered
-    // decisions to that session. Keep the same deadline and remaining turns.
-    const m = this.match;
-    for (const window of this.windows.values()) {
-      if (window.playerId !== playerId || !window.request) continue;
-      if (m.ended || m.disposed || !window.decision.valid()) this.finish(window);
-      else if (m.sched.now() >= window.until) this.finish(window, 'timeout');
-      else this.send(window, window.feedback);
+    for (const w of this.windows.values()) {
+      if (w.playerId !== playerId || !w.request) continue;
+      if (!w.decision.valid()) this.finish(w);
+      else if (this.match.sched.now() >= w.until) this.finish(w, 'timeout');
+      else this.send(w, w.feedback);
     }
   }
 
   observe(ps, hook, event) {
-    const r = event?.result;
-    if (hook !== 'onBattleResult' || !this.bySeat.has(ps.seat) || !r) return;
-    this.results.set(ps.seat, { round: this.match.round, killed: r.killed, total: r.total, lpLoss: event.lpLoss,
-      perfect: r.perfect, ...(event.battle && { cleared: event.battle.reason === 'cleared', time: event.battle.time }),
-      leaked: (r.leaked ?? []).map(e => pick(e, ['enemyKey', 'counted', 'fly', 'lpr'])),
-      units: (r.unitStats ?? []).filter(u => u.kind === 'op').map(u => ({ id: u.defId, ...pick(u, ['uid', 'dmg', 'heal', 'taken', 'kills']) })) });
+    if (hook === 'onBattleResult' && event?.result && this.bySeat.has(ps.seat)) {
+      this.results.set(ps.seat, battleReport(this.match.round, event));
+    }
   }
 
-  close() { for (const window of this.windows.values()) this.finish(window); }
+  close() {
+    for (const w of this.windows.values()) this.finish(w);
+  }
 }

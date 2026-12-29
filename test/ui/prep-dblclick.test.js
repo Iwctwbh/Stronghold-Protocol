@@ -51,20 +51,30 @@ test('a single click while already watching that teammate does not open the view
   assert.equal(teammateFieldShown(null, mate), false);
 });
 
+test('an AI spectator changes boards in one click while seated players retain the confirmation step', () => {
+  const observe = { ...observeOf('n:p_1'), direct: true };
+  const click = (o) => spectatorClickWatches({ observe, player: mate, watching: 'n:p_2', ...o });
+  assert.equal(click({}), true);
+  assert.equal(click({ self: true }), false);
+  assert.equal(click({ watching: 'n:p_1' }), false);
+  assert.equal(click({ askedRecently: true }), false);
+  assert.equal(click({ observe: observeOf('n:p_1') }), false);
+  assert.equal(click({ observe: { ...observe, ...observeOf(null) } }), false);
+});
+
+test('the same shared battle can be viewed from either side without repeating the current view', () => {
+  const click = (layer, sides = { p_1: 'R', p_2: 'L' }) => spectatorClickWatches({
+    player: mate, watching: 'f1', observe: { direct: true, ...observeOf('f1'), sharedCamera: { sides, layer } },
+  });
+  assert.equal(click('L'), true);
+  assert.equal(click('ALL'), true);
+  assert.equal(click('R'), false);
+  assert.equal(click('L', {}), false);
+});
+
 test('the panel wires both guards and keeps 「前往查看」', () => {
   assert.ok(SRC.includes('onDblClick=${(e) => dblClick(e, p, self)}'));
   assert.ok(SRC.includes('prepDblClickWatches('));
-  assert.ok(SRC.includes('spectatorClickWatches('));
   assert.ok(SRC.includes('teammateClickWatches('));
   assert.ok(SRC.includes("${t('前往查看')}"));
-});
-
-test('a spectator switches another observed AI directly in one tap; living players keep 「前往查看」', () => {
-  const direct = { ...observeOf('n:p_1'), direct: true };
-  const o = { self: false, observe: direct, watching: 'n:p_0', player: mate };
-  assert.equal(spectatorClickWatches(o), true);
-  assert.equal(spectatorClickWatches({ ...o, watching: 'n:p_1' }), false, 'the field is already on screen');
-  assert.equal(spectatorClickWatches({ ...o, askedRecently: true }), false, 'the second click of a double-click');
-  assert.equal(spectatorClickWatches({ ...o, observe: observeOf('n:p_1') }), false, 'a living player keeps the confirm step');
-  assert.equal(spectatorClickWatches({ ...o, observe: { ...direct, canObserve: () => null } }), false, 'no field: onWatch carries the reason');
 });

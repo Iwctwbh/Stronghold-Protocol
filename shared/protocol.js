@@ -1,7 +1,6 @@
 // Normative message catalogue (DESIGN §8). Used by server (validation) and client (building requests).
 // Every client→server message is `{ t, rid?, ...fields }`. Unknown `t` or invalid fields ⇒ ERR.BAD_MSG.
 
-import { ROOM_BOTS, isPlacementDiagnostic } from './roomAi.js';
 import { DIFFICULTIES, NAME_MAX_LEN, ROOM_CODE_LEN, MAX_SEATS, EMOTES, GEO, REHEARSAL_MAX_CANDIDATES } from './constants.js';
 import { isDroppableChess } from './standIn.js';
 import { diySlotIds, validateDiyPicks } from './diy.js';
@@ -11,13 +10,13 @@ import { isPluginId } from './plugins/manifest.js';
 import { isTestCommand } from './testMode.js';
 import { PLUGIN_OFFER_SLOTS } from './plugins/limits.js';
 import { LEADER_OPS_MAX } from './leaderOps.js';
+import { ROOM_BOTS, isPlacementDiagnostic } from './roomAi.js';
 
 // ---- tiny validators -------------------------------------------------------
 const isInt = (v, lo = -Infinity, hi = Infinity) => Number.isInteger(v) && v >= lo && v <= hi;
 const isStr = (v, max = 64) => typeof v === 'string' && v.length <= max;
 const isBool = (v) => typeof v === 'boolean';
 const isId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 64 && /^[A-Za-z0-9_\-.:]+$/.test(v);
-const isAiBuild = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
 const isUid = (v) => isInt(v, 1, 2 ** 31);
 const isNum = (v, lo = -Infinity, hi = Infinity) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const isPlain = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
@@ -508,6 +507,42 @@ const target = (v) => {
 const isPluginSelection = (v) => isList(v, 32, (p) => isPlain(p) && isPluginId(p.id)
   && (p.settings === undefined || isMap(p.settings, 32, (k) => isStr(k, 32), isScalar)));
 
+// Only a package description and build digest are registered. The match validates each inner intent
+// against its original g.* schema and the current decision window before acting.
+const isSeat = v => isInt(v, 0, MAX_SEATS - 1);
+const clientAi = {
+  'room.setBotStrategy': { seat: isSeat, strategy: v => ROOM_BOTS.includes(v) },
+  'room.setBotForecast': { on: isBool },
+  'room.aiRegister': {
+    id: v => typeof v === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(v),
+    name: v => isStr(v, 64) && !!v.trim(),
+    version: v => typeof v === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v),
+    gameVersion: isVersionId, build: isContentHash,
+  },
+  'room.aiAssign': { seat: isSeat, playerId: v => v === null || isId(v), build: isContentHash, $optional: ['build'] },
+  'room.aiAccept': { seat: isSeat, build: isContentHash },
+  'g.aiLoadout': { entries: v => isLoadoutEntries(v) && Object.values(v).every(entry =>
+    Object.keys(entry).length === 1 && Object.hasOwn(entry, 'skill')) },
+  'g.aiAction': { seat: isSeat, id: isId, action: v => v === null || isPlain(v),
+    placement: isPlacementDiagnostic, failure: v => isStr(v, 160), $optional: ['placement', 'failure'] },
+  'g.spectatorReady': { round: v => isInt(v, 1, 2 ** 31), on: isBool },
+  'g.botOpsExport': {},
+};
+
+// The previous server may be unavailable. Transfer a private backup in bounded frames under the WS limit.
+const isTicket = v => typeof v === 'string' && /^[a-f0-9]{96}$/.test(v);
+const isRoomCode = v => isStr(v, ROOM_CODE_LEN) && v.length === ROOM_CODE_LEN && /^[A-Z0-9]+$/.test(v);
+const recovery = {
+  'room.resume': { ticket: isTicket, code: isRoomCode, $optional: ['code'] },
+  'room.resumeBackup': {
+    ticket: isTicket, code: isRoomCode, portable: isBool,
+    id: v => typeof v === 'string' && /^[a-f0-9]{32}$/.test(v),
+    count: v => isInt(v, 1, 160), index: v => isInt(v, 0, 159),
+    data: v => isStr(v, 48 * 1024) && /^[A-Za-z0-9+/]+={0,2}$/.test(v),
+    $optional: ['code', 'portable'],
+  },
+};
+
 /** @type {Record<string, Record<string, (v:any)=>boolean> & { $optional?: string[] }>} */
 export const C2S = {
   // session & lobby
@@ -546,29 +581,13 @@ export const C2S = {
   'room.setAiTakeover': { on: isBool },
   'room.aiRequest': { botId: isId },
   'room.aiVote': { voteId: (v) => typeof v === 'string' && v.length <= 16, approve: isBool },
+  ...clientAi,
+  ...recovery,
   'room.addBot': {},
-  'room.setBotStrategy': { seat: v => isInt(v, 0, 3), strategy: v => ROOM_BOTS.includes(v) },
-  'room.setBotForecast': { on: isBool },
-  'room.aiRegister': { id: isId, name: v => isStr(v, 64) && !!v.trim(), version: v => typeof v === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v), gameVersion: isVersionId, build: isAiBuild },
-  'room.aiAssign': { seat: v => isInt(v, 0, 3), playerId: nullable(isId), build: isAiBuild, $optional: ['build'] },
-  'room.aiAccept': { seat: v => isInt(v, 0, 3), build: isAiBuild },
   'room.removeBot': { seat: (v) => isInt(v, 0, MAX_SEATS - 1) },
   // the host removes another human before the match (server/lobby.js kick; community report #17); playerId = the one the
   // host confirmed — a seat that changed hands meanwhile is refused
   'room.kick': { seat: (v) => isInt(v, 0, MAX_SEATS - 1), playerId: isId },
-  'room.resume': { ticket: v => typeof v === 'string' && /^[a-f0-9]{96}$/.test(v), code: v => typeof v === 'string' && /^[A-Z0-9]{4}$/.test(v), $optional: ['code'] },
-  // A browser-held encrypted checkpoint arrives in small frames. The server verifies the signature before decrypting.
-  'room.resumeBackup': {
-    portable: isBool,
-    ticket: v => typeof v === 'string' && /^[a-f0-9]{96}$/.test(v),
-    code: v => typeof v === 'string' && /^[A-Z0-9]{4}$/.test(v),
-    id: v => typeof v === 'string' && /^[a-f0-9]{32}$/.test(v),
-    count: v => isInt(v, 1, 160),
-    index: v => isInt(v, 0, 159),
-    data: v => typeof v === 'string' && v.length >= 1 && v.length <= 48 * 1024
-      && /^[A-Za-z0-9+/]+={0,2}$/.test(v),
-    $optional: ['code', 'portable'],
-  },
   'room.start': {},
   'room.rerollSetup': { setupRevision: (v) => isInt(v, 0, 2 ** 31) },
   'room.cancelReroll': { voteId: (v) => isInt(v, 1, 2 ** 31) },
@@ -593,11 +612,7 @@ export const C2S = {
   // 自选编队 (0.2.0 DIY): the player's DIY slot picks; stored per session / seat like room.ownership (a match takes the
   // picks its seat had when it started; during a match they are stored for the next one: ROOM_STARTED)
   'room.diy': { picks: isDiyPicks },
-  // spectator mode (remake feature, community report #26): join a co-op room as a viewer —
-  // in its lobby or while its match runs — never a player seat; the host frees one by playerId (the spectator gets
-  // room.closed { reason: 'kicked' }). room.leave / g.leave leave a spectator seat like a player seat.
-  // This fork keeps the spectator list uncapped; it is never a player seat. The host frees one by playerId (the
-  // spectator gets room.closed { reason: 'kicked' }). room.leave / g.leave leave a spectator seat like a player seat.
+  // A co-op spectator watches from outside the player roster. A host can remove a viewer by playerId.
   'room.spectate': { $optional: ['testAck'], testAck: (v) => v === true, code: (v) => isStr(v, ROOM_CODE_LEN + 2) && /^[A-Za-z0-9]+$/.test(v) },
   'room.removeSpectator': { playerId: isId },
   // the room's plugins (DESIGN §32, P1a; host, before the match — like a difficulty change it un-readies the others):
@@ -620,8 +635,6 @@ export const C2S = {
 
   // match
   'g.bondGroup': { idx: (v) => isInt(v, 0, 1), setupRevision: (v) => isInt(v, 0, 2 ** 31) },
-  'g.aiLoadout': { entries: (v) => isLoadoutEntries(v) && Object.values(v).every(entry =>
-    Object.keys(entry).length === 1 && Object.hasOwn(entry, 'skill')) },
   'g.infoReady': { setupRevision: (v) => isInt(v, 0, 2 ** 31), $optional: ['setupRevision'] },
   'g.rerollVote': { voteId: (v) => isInt(v, 1, 2 ** 31), agree: isBool },
   'g.band': { bandId: isId },
@@ -662,10 +675,6 @@ export const C2S = {
   'g.emote': { id: (v) => EMOTES.includes(v) },
   // playerId: the player tapped in the team panel (a 联防 / boss pair field shows two) — what an eliminated viewer or a
   // spectator seat follows from then on (Match.watchPref; community report of 2026-10-06, item 56)
-  'g.spectatorReady': { round: v => isInt(v, 1, 2 ** 31), on: isBool },
-  'g.botOpsExport': {},
-  'g.aiAction': { seat: v => isInt(v, 0, 3), id: isId, action: v => v === null || isPlain(v),
-    placement: isPlacementDiagnostic, failure: v => isStr(v, 160), $optional: ['placement', 'failure'] },
   'g.watch': { fieldId: (v) => isStr(v, 32), playerId: isId, $optional: ['playerId'] },
   // 同盟盟约速查浮窗（public/js/ui/teamPanel.js）：展开 / 收起。`true` 订阅当前回合与阶段，并用 m.peek 回
   // 除自己外所有座位的名册——状态通道，独立于 g.watch 的战场流（不含战况，始终可用）
@@ -732,7 +741,8 @@ export const S2C = [
   // m.layer { playerId, bondId, add } — own live prep layer gain; ephemeral, never replayed on resync.
   'm.layer',
   // m.unitStats { seq, round, units: [unitStatsEntry] } — the answer to g.unitStats (the requester only)
-  'm.unitStats', 'm.aiDecision', 'm.aiDecisionEnd', 'm.botOpsExport', 'm.archive', 'm.receipt',
+  'm.unitStats',
+  'm.aiDecision', 'm.aiDecisionEnd', 'm.botOpsExport', 'm.archive', 'm.receipt',
   // m.peek { seq, ops: { [playerId]: [{ id, golden?, eq? }] } } —— g.peek 的应答（只发给请求者）：除自己外所有座位的
   // 干员名单，形状同 m.private boardOps（eq：身上装备按顺序的种类标记，0 普通 / 1 二合一进阶，不含装备 id）。
   // m.peek { seq, seat, ops } 替换单个座位。
@@ -752,18 +762,21 @@ export const S2C = [
 
 /**
  * Validate a decoded client message. Returns `null` when valid, otherwise a short reason string.
- * Extra unknown fields are ignored (not copied by handlers).
+ * Original message types ignore extra fields. Client AI and private recovery envelopes are strict.
  */
 export function validateC2S(msg) {
   if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return 'not an object';
   const spec = typeof msg.t === 'string' && Object.hasOwn(C2S, msg.t) ? C2S[msg.t] : null;
   if (!spec) return `unknown type ${String(msg.t).slice(0, 32)}`;
-  if (msg.t === 'g.aiAction' || msg.t === 'g.aiLoadout') {
-    if (Object.keys(msg).some(key => key !== 't' && key !== 'rid' && (key === '$optional' || !Object.hasOwn(spec, key)))) {
-      return 'unknown AI field';
+  if (Object.hasOwn(clientAi, msg.t) || Object.hasOwn(recovery, msg.t)) {
+    if (Object.keys(msg).some(k => k !== 't' && k !== 'rid' && (k === '$optional' || !Object.hasOwn(spec, k)))) {
+      return 'unknown field';
     }
-    if (msg.t === 'g.aiAction' && msg.placement !== undefined && msg.action?.t !== 'g.ready') return 'unexpected placement';
-    if (msg.t === 'g.aiAction' && msg.failure !== undefined && msg.action !== null) return 'failure only on yield';
+    if (msg.t === 'g.aiAction') {
+      if (msg.failure !== undefined && msg.action !== null) return 'failure only on yield';
+      if (msg.placement !== undefined && msg.action?.t !== 'g.ready') return 'unexpected placement';
+    }
+    if (msg.t === 'room.aiAssign' && msg.playerId !== null && msg.build === undefined) return 'missing build';
   }
   if (msg.t === 'p2p.signal' && (msg.description !== undefined) === (msg.candidate !== undefined)) return 'exactly one signal required';
   if (msg.rid != null && !isInt(msg.rid, 0, 2 ** 31)) return 'bad rid';
@@ -774,6 +787,7 @@ export function validateC2S(msg) {
     if (v === undefined && optional.includes(k)) continue;
     if (!check(v)) return `bad field ${k}`;
   }
+  if (msg.t === 'room.resumeBackup' && msg.index >= msg.count) return 'bad backup chunk';
   return null;
 }
 

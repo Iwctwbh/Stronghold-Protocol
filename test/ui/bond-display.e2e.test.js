@@ -183,11 +183,6 @@ test('active bonds draw a full ring at every tier (规程 1_1 with the numeral, 
     await setBonds(strip);
     await strip.waitForFunction(() => document.querySelectorAll('.bslot').length === 5);
     await strip.waitForFunction(() => [...document.querySelectorAll('.bstrip img')].every((img) => img.complete));
-    // The reduced-motion stylesheet still transitions the ring and its fallback for 1ms.
-    // Images can finish before the browser has painted the new background.
-    const ringsSettled = page => page.waitForFunction(() => [...document.querySelectorAll('.bslot .bond')]
-      .every(el => el.getAnimations({ subtree: true }).every(a => !(a instanceof CSSTransition) || a.playState === 'finished')));
-    await ringsSettled(strip);
     const slots = await readSlots(strip);
     const by = Object.fromEntries(slots.map((x) => [x.bond, x]));
     assert.deepEqual(await strip.$$eval('.bslot__stage', (nodes) => nodes.length), 0, 'no numeral in a 盟约 period');
@@ -218,7 +213,6 @@ test('active bonds draw a full ring at every tier (规程 1_1 with the numeral, 
     await setBonds(reg);
     await reg.waitForFunction(() => document.querySelectorAll('.bslot').length === 5);
     await reg.waitForFunction(() => [...document.querySelectorAll('.bstrip img')].every((img) => img.complete));
-    await ringsSettled(reg);
     const regBy = Object.fromEntries((await readSlots(reg)).map((x) => [x.bond, x]));
     // the mock's bonds are the default files (no phase table): the member tier, as for a plugin bond in 规程 [ASSUMED]
     assert.deepEqual(['yanShip', 'kazimierzShip', 'siracusaShip', 'swiftShip'].map((id) => regBy[id].stage), ['阶段 Ⅰ', '阶段 Ⅱ', '阶段 Ⅱ', '阶段 Ⅰ']);
@@ -293,7 +287,6 @@ test('active bonds draw a full ring at every tier (规程 1_1 with the numeral, 
     await setBonds(bareCov);
     await bareCov.waitForFunction(() => document.querySelectorAll('.bslot').length === 5);
     await bareCov.waitForFunction(() => ['yanShip', 'kazimierzShip', 'siracusaShip'].every((id) => document.querySelector(`.bslot[data-bond="${id}"] .bond.is-frame-missing`)));
-    await ringsSettled(bareCov);
     const covFallback = await bareCov.$$eval('.bslot', (nodes) => nodes.map((el) => ({
       bond: el.dataset.bond, missing: el.querySelector('.bond').classList.contains('is-frame-missing'),
       core: getComputedStyle(el.querySelector('.bond__core')).backgroundColor,

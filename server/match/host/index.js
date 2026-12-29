@@ -63,9 +63,11 @@ export const HOST_DEFAULTS = Object.freeze({
   resourceLimits: Object.freeze({ maxOldGenerationSizeMb: 768, maxYoungGenerationSizeMb: 64, stackSizeMb: 4 }),
 });
 
-// Accelerated player timers must still allow the host to send its normal heartbeat.
-export function hostWatchdogMs(options) {
-  const scale = options.kind === 'version' ? Math.max(1, options.playerDecisionTimeScale ?? 1) : 1;
+// Official version hosts share the room's extended player decision limit.
+// Plugin watchdogs and the heartbeat period retain their own settings.
+export function hostWatchdogMs(options = {}) {
+  const scale = options.kind === 'version' && Number.isFinite(options.playerDecisionTimeScale)
+    ? Math.max(1, options.playerDecisionTimeScale) : 1;
   return options.watchdogMs ?? HOST_DEFAULTS.watchdogMs * scale;
 }
 

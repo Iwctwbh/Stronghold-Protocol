@@ -5,7 +5,6 @@
 // effectsMeta.js EffectDispatcher).
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
-import { PHASE } from '../../../shared/constants.js';
 import { buildDeployMap } from '../board.js';
 
 export class MatchInfra {
@@ -75,20 +74,6 @@ export class MatchInfra {
     if (this.test === true) this._testArmed = { seconds, fn, silent: !!silent };
   }
 
-  decisionSeconds(seconds, player = null, includeDelegates = false) {
-    const scaled = player ? !player.botControlled : this.alivePlayers().some(p =>
-      !p.botControlled || (includeDelegates && p.isBot && this.browserBots?.bySeat.has(p.seat)));
-    return scaled && seconds > 0 ? seconds * this.playerDecisionTimeScale : seconds;
-  }
-
-  setDecisionDeadline(seconds, fn, player = null) {
-    // Apply the room multiplier to delegated prep in AI-only rooms. A plugin
-    // offer opened during prep still uses the ordinary offer timing rules.
-    const scaled = this.decisionSeconds(seconds, player, !this.test && this.phase === PHASE.PREP);
-    this.setDeadline(scaled, fn);
-    if (scaled !== seconds && this.deadline > 0) this.decisionTotalSeconds = this.scaled(scaled * 1000) / 1000;
-  }
-
   /**
    * Solo timers (research 01 §843 / 06 §3: 下半 独立模拟 has no time limit on 休整期 / 机变 — "休整期及机变阶段没有时间
    * 限制"; the strategy draft is free too): a solo match publishes a deadline ONLY for its battles. INFO_CHECK waits
@@ -109,10 +94,6 @@ export class MatchInfra {
 
   /** The strategy that plays a bot-controlled seat: its SP_BOT_STRATEGY_SEATS override, else the match's (#816 P1). */
   botFor(ps) { return this.seatBots[ps.seat] ?? this.bot; }
-
-  delegateBotTurn(ps, decision, strategy = this.botFor(ps)) {
-    return this.browserBots?.start(ps, decision) || strategy.decide?.(this, ps, decision);
-  }
 
   /** All acquisition paths share the regulation ban, including named rewards and grants outside the pool. */
   chessExcluded(rec) {

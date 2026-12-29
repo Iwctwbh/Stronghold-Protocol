@@ -4,7 +4,6 @@
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
 import { PHASE, GEO } from '../../../shared/constants.js';
-import { buildBattleSpec } from '../../sim/spec.js';
 import { withBounties } from '../waves.js';
 import { planUnite } from '../unite.js';
 import { FieldRunner, DeadBattle } from '../fields.js';
@@ -16,9 +15,10 @@ import { battleProgress } from '../../sim/spec.js';
 
 export class MatchCombat {
   /** Construct a battle; a constructor failure yields a finished stand-in (clean result) and is logged. */
-  newBattle(opts, { preview = false } = {}) {
+  newBattle(opts, { preview = false, record = false } = {}) {
     const full = { resourceNumbers: !preview, data: this.ds, content: this.battleContent, logger: this.log, ...opts, ...morphBattleOpt(this.rules),
       ...(preview ? { logger: {}, quiet: true } : {}) };
+    if (record) this.journal.serverBattle(full);
     try {
       return new this.BattleClass(full);
     } catch (e) {
@@ -44,18 +44,7 @@ export class MatchCombat {
     return out;
   }
 
-  _journalBattleOptions(opts, boss = null) {
-    try {
-      this.journal.battle(buildBattleSpec({ ...opts, ...morphBattleOpt(this.rules), content: this.battleContent,
-        boss, cs: this.cs, vs: this.vs, version: this.data.config?.version?.id }));
-    } catch (error) { this.reportError('journal replay field', error); }
-  }
-
-  _normalBattle(ps) {
-    const opts = this._normalOpts(ps);
-    this._journalBattleOptions(opts);
-    return this.newBattle(opts);
-  }
+  _normalBattle(ps) { return this.newBattle(this._normalOpts(ps), { record: true }); }
 
   /** Battle options of a player's normal field (after the onBattleStart handlers). */
   _normalOpts(ps, { preview = false, board = ps.board } = {}) {

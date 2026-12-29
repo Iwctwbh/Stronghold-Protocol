@@ -98,49 +98,50 @@ describe('spectator seats (community report #26, real server)', { skip: !ENABLED
       const prep = await spec.page.evaluate(() => ({
         watching: document.querySelector('.gm__watching')?.textContent || '',
         back: [...document.querySelectorAll('.gm__watching button')].length,
-        statusCount: document.querySelectorAll('.gm__watching, .gm__dead--spectator').length,
-        spectatorHint: document.querySelector('.gm__watching')?.title || '',
+        hint: document.querySelector('.gm__watching')?.title || '',
+        redundant: !!document.querySelector('.gm__dead'),
         shop: !!document.querySelector('.shopbar, .shopbar-tab'),
         ready: !!document.querySelector('.readybtn'),
         emote: !!document.querySelector('.ewheel'),
       }));
       assert.match(prep.watching, /凯尔希/, 'the host\'s board is shown');
       assert.equal(prep.back, 0, 'no 返回自己 — a spectator has no board');
-      assert.equal(prep.statusCount, 1);
-      assert.match(prep.spectatorHint, /观战中/);
+      assert.match(prep.hint, /观战中/);
+      assert.equal(prep.redundant, false);
       assert.doesNotMatch(prep.watching, /淘汰/);
       assert.deepEqual([prep.shop, prep.ready, prep.emote], [false, false, false]);
       const sp1 = await specState(spec);
       assert.deepEqual([sp1.spectating, sp1.priv], [true, false]);
       assert.equal(sp1.field?.prep, true);
 
-      // An observer switches AI fields in one tap; the journal's own selector then switches to another AI and follows
-      // with that seat's public operation log.
-      const botIds = await spec.page.evaluate(() => globalThis.__SP__.store.get().match.public.players
-        .filter((p) => p.isBot && p.alive !== false).map((p) => p.playerId));
-      assert.ok(botIds.length >= 2);
-      await spec.page.evaluate((pid) => document.querySelector(`.team__row[data-pid="${pid}"] .team__btn`).click(), botIds[0]);
-      await spec.page.waitForFunction((pid) => {
-        const field = globalThis.__SP__.store.get().match.field;
-        return field?.fieldId === `n:${pid}` && field?.prep === true;
-      }, { timeout: 10000 }, botIds[0]);
-      assert.equal(await spec.page.$$eval('.team__row .team__ob', (els) => els.length), 0,
-        'an observer does not stop at 前往查看');
-      await spec.page.waitForFunction((ids) => {
-        const select = document.querySelector('.gm-ai-journal select');
-        return select && [...select.options].map((o) => o.value).join(',') === ids.join(',');
-      }, { timeout: 10000 }, botIds);
-      await spec.page.select('.gm-ai-journal select', botIds[1]);
-      await spec.page.waitForFunction((pid) => {
-        const field = globalThis.__SP__.store.get().match.field;
-        return field?.fieldId === `n:${pid}` && field?.prep === true;
-      }, { timeout: 10000 }, botIds[1]);
-      assert.match(await spec.page.$eval('.gm-ai-journal header', (el) => el.textContent), /AI 操作日志/);
-      const hostId = await spec.page.evaluate(() => globalThis.__SP__.store.get().match.public.players.find((p) => !p.isBot)?.playerId);
-      assert.equal(typeof hostId, 'string');
-      await spec.page.evaluate((pid) => document.querySelector(`.team__row[data-pid="${pid}"] .team__btn`).click(), hostId);
-      await spec.page.waitForFunction((pid) => globalThis.__SP__.store.get().match.field?.fieldId === `n:${pid}`,
-        { timeout: 10000 }, hostId);
+      // The native avatar and the log selector change the same field. Neither grants a private view.
+      const { page } = spec;
+      const [hostId, first, second] = await page.evaluate(() => globalThis.__SP__.store.get().match.public.players.map((p) => p.playerId));
+      const avatar = (id) => `.team__row[data-pid="${id}"] .team__btn`;
+      const select = '.gm-ai-journal select';
+      const waitBoard = (id) => page.waitForFunction((pid) => {
+        const { field } = globalThis.__SP__.store.get().match;
+        return field?.prep && field.fieldId === 'n:' + pid;
+      }, { timeout: 10000 }, id);
+      assert.equal(await page.$(select), null);
+      await page.click(avatar(first));
+      await waitBoard(first);
+      assert.equal(await page.$('.team__ob'), null);
+      await page.waitForFunction((sel) => {
+        const el = document.querySelector(sel);
+        const r = el?.getBoundingClientRect();
+        return r && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }, { timeout: 8000 }, select);
+      assert.deepEqual(await page.$eval(select, (el) => [...el.options].map((o) => o.value)), [first, second]);
+      await page.select(select, second);
+      await waitBoard(second);
+      assert.equal(await page.$eval(select, (el) => el.value), second);
+      assert.equal((await specState(spec)).priv, false);
+      await page.click(avatar(second));
+      await page.waitForSelector('.team__fly-bg', { timeout: 5000 });
+      await page.click(avatar(hostId));
+      await waitBoard(hostId);
+      await page.waitForFunction(() => !document.querySelector('.gm-ai-journal'));
       await sleep(1200);
       await spec.shot('prep');
 
@@ -176,8 +177,7 @@ describe('spectator seats (community report #26, real server)', { skip: !ENABLED
       await host.page.waitForFunction(() => (globalThis.__SP__.store.get().room?.spectators || []).length === 0, { timeout: 8000 });
       const sent = await spec.requests();
       assert.deepEqual([...new Set(sent.map((r) => r[0]))].filter((t) => !ALLOWED.has(t)), [], 'a spectator sends no player action');
-      const problems = problemsOf([host, spec]).filter((p) => !/\/(assets|media|fonts)\//.test(p));
-      assert.deepEqual(problems, []);
+      assert.deepEqual(problemsOf([host, spec]), []);
     } finally {
       await extra?.terminate().catch(() => {});
       for (const c of [host, spec]) await c.close();

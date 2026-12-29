@@ -1,3 +1,6 @@
+// A bounded log for review and local recovery. The live projection is AI-only.
+// Private-seat ownership is recorded at event time, including after a human takes over.
+import { buildBattleSpec } from '../sim/spec.js';
 import { APP_VERSION } from '../../shared/constants.js';
 import { C2S } from '../../shared/protocol.js';
 import { DEFAULT_VERSION } from '../../shared/versions.js';
@@ -119,6 +122,44 @@ export class MatchJournal {
     return event;
   }
 
+  shop(ps, kind, price = 0) {
+    if (!ps.botControlled && this.active?.ps !== ps) return;
+    const slots = ps.isBot && !ps.privateSeat && ps.shop.slots.map(s => s && !s.sold
+      ? { id: s.id, item: s.kind === 'item', price: ps.priceOf(s) } : null);
+    this.effect(ps, { kind, level: ps.shop.level, price, funds: ps.funds, ...(slots && { slots }) });
+  }
+
+  card(ps, card, source, draft = {}) {
+    this.effect(ps, { kind: 'reward', id: card.id, name: card.name ?? null, item: card.kind === 'item',
+      source, cardKind: card.kind, ...draft,
+      ...(card.kind === 'bounty' ? { coin: card.coin } : { level: ps.shop.level }),
+      ...(card.enemyKey && { enemyKey: card.enemyKey, count: card.count ?? 1 }) }, 'system');
+  }
+
+  // Resolve names before a command or an equipment effect can replace its target.
+  command(ps, skill, target, price) {
+    let commandTarget;
+    if (target.uid != null) {
+      const piece = ps.find(target.uid)?.piece;
+      if (piece) commandTarget = { kind: piece.kind, uid: piece.uid, id: piece.id, name: ps.gd.chess(piece.id)?.name };
+    } else if (target.slot != null && ps.isBot && !ps.privateSeat) {
+      const offer = ps.shop.slots[target.slot];
+      const rec = offer?.kind === 'item' ? ps.gd.item(offer.id) : offer && ps.gd.chess(offer.id);
+      commandTarget = { kind: 'shop', slot: target.slot, id: offer?.id, offerKind: offer?.kind, name: rec?.name };
+    } else if (target.row != null) {
+      commandTarget = { kind: 'tile', row: target.row, col: target.col };
+    }
+    return this.effect(ps, { kind: 'command', id: skill.effectId, price,
+      ...(skill.name && { name: skill.name }), ...(commandTarget && { commandTarget }) });
+  }
+
+  equipment(ps, item, target, rec) {
+    const targetRecord = ps.fieldRecord(ps.gd.chess(target.id));
+    const details = { kind: 'equip', id: item.id, item: true, itemUid: item.uid, name: rec.name ?? null,
+      targetId: target.id, targetUid: target.uid, targetName: targetRecord?.name ?? null };
+    return outcome => this.effect(ps, { ...details, outcome });
+  }
+
   preview(ps) {
     const m = this.match;
     const enemies = m.nextEnemiesFor(ps);
@@ -138,6 +179,23 @@ export class MatchJournal {
 
   rejectedMove(ps, meta, action, error) {
     this.record(ps, { ...meta, kind: 'rejectedMove', action: input(action), error });
+  }
+
+  // The server combat path has no b.start. Build the same spec at field creation.
+  serverBattle(opts) {
+    const m = this.match;
+    const boss = opts.sharedBoss && { poolHp: opts.sharedBoss.hp, poolMax: opts.sharedBoss.maxHp };
+    try {
+      this.battle(buildBattleSpec({ ...opts, boss, cs: m.cs, vs: m.vs, version: m.data.config?.version?.id }));
+    } catch (error) { m.reportError('journal replay field', error); }
+  }
+
+  serverBossPool() {
+    const { bossPool, fields, teamLp } = this.match;
+    if (!bossPool) return;
+    const acked = Object.fromEntries(fields.map(field => [field.fieldId,
+      field.players.reduce((total, id) => total + (bossPool.byPlayer.get(id) ?? 0), 0)]));
+    this.bossPool({ hp: bossPool.hp, teamLp, acked }, fields);
   }
 
   battle(spec) {
@@ -200,6 +258,7 @@ export class MatchJournal {
   snapshot(live = false, since = 0) {
     const m = this.match;
     const round = Math.max(1, m.round);
+    if (live && this.liveAt === this.seq && this.liveView?.round === round) return this.liveView;
     const rounds = Array.from(this.rounds, ([r, events]) => ({ round: r, events })).sort((a, b) => a.round - b.round);
     const current = this.rounds.get(round) ?? [];
     if (live) {
@@ -207,8 +266,10 @@ export class MatchJournal {
         void at;
         return action?.t === 'g.move' && action.to ? { ...event, to: action.to, ...(action.dir && { dir: action.dir }) } : event;
       });
-      return { round, interval: this.interval, events: publicEvents(current),
+      this.liveAt = this.seq;
+      this.liveView = { round, interval: this.interval, events: publicEvents(current),
         history: rounds.filter(r => r.round < round).slice(-3).map(r => ({ round: r.round, events: publicEvents(r.events) })) };
+      return this.liveView;
     }
     const snapshotAt = new Date(m.sched.now()).toISOString();
     return { schema: 'stronghold-match-operations-v2', roomCode: m.roomCode, matchNo: m.opts.matchNo ?? 1,

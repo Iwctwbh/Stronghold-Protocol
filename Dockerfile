@@ -70,7 +70,6 @@ COPY --from=build /app/docs/PLUGIN*.md /app/docs/plugin-catalog.example.json ./d
 COPY CHANGELOG.md LICENSE NOTICE.md THIRD-PARTY-NOTICES.md ./
 # Root-owned templates and author guides remain visible when /app/plugins is a bind mount or named volume.
 COPY --from=build /app/plugin-resources ./plugin-resources
-# The unprivileged server creates AI journals and recovery checkpoints under logs/.
 RUN mkdir -p /app/plugins /app/logs && chown node:node /app/plugins /app/logs && chmod 700 /app/logs
 # research tables: read by server/sim/nodeData.js as a fallback
 COPY --from=build /app/docs/research ./docs/research

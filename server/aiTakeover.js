@@ -39,12 +39,19 @@ function hostSnap(raw) {
   return raw;
 }
 
+function inheritSeat(room, seat, name, connected, left = false) {
+  if (!seat) return;
+  Object.assign(seat, { isBot: false, connected, left, ready: false, name });
+  room.botConfig.clearSeat(seat.seat);
+  room.matchCtx?.archive?.inherit(seat);
+}
+
 export function transferAiSeat(lobby, room, applicantId, botId) {
   if (hostView(room)) return transferOnHost(lobby, room, applicantId, botId);
   const m = room.match, session = lobby.registry.byId(applicantId), spectator = room.spectatorOf(applicantId);
   const ps = m?.players?.get(botId), seat = room.seatOf(botId);
   if (room.aiTakeoverEnabled !== true || room.mode !== 'coop' || room.version !== DEFAULT_VERSION) return fail('AI handover is disabled');
-  if (!session?.connected || !session.ws || !spectator || !ps?.isBot || ps.left || !ps.alive || !seat || m.phase !== 'PREP' || m.ended || m.disposed || m.emergencyFrozen) return fail('AI handover unavailable');
+  if (!session?.connected || !session.ws || !spectator || !ps?.isBot || ps.privateSeat || ps.left || !ps.alive || !seat || m.phase !== 'PREP' || m.ended || m.disposed || m.emergencyFrozen) return fail('AI handover unavailable');
   if (room.modded || m.hosted) return fail('AI handover is unavailable in isolated plugin matches');
   if (lobby.registry.byId(botId)) return fail('AI seat already has a session');
   const conn = lobby.network?.conns.get(session.ws);
@@ -55,7 +62,7 @@ export function transferAiSeat(lobby, room, applicantId, botId) {
   // The match method repeats the seat checks above and then does what this function used to write on the player.
   const accepted = m.acceptAiHandover(botId, session.name);
   if (!accepted || accepted.ok !== true) return accepted && accepted.error ? accepted : fail('AI handover unavailable');
-  Object.assign(seat, { isBot: false, connected: true, left: false, ready: false, name: session.name });
+  inheritSeat(room, seat, session.name, true);
   session.aiTakeoverFrom = applicantId;
   resetStateDelta(conn.ws);
   lobby.network.onHelloMsg(conn, { t: 'hello', version: PROTOCOL_VERSION, delta: stateDeltaVersion(conn.ws), name: session.name, token: session.token }, lobby.now());
@@ -67,7 +74,7 @@ function bindInheritedSeat(lobby, room, session, conn, applicantId, botId) {
   lobby.registry.byPlayerId.delete(applicantId); session.playerId = botId; lobby.registry.byPlayerId.set(botId, session);
   session.roomCode = room.code; session.notice = null; session.pendingResult = null; session.resyncAt = -Infinity;
   const seat = room.seatOf(botId);
-  if (seat) Object.assign(seat, { isBot: false, connected: true, left: false, ready: false, name: session.name });
+  inheritSeat(room, seat, session.name, true);
   session.aiTakeoverFrom = applicantId;
   resetStateDelta(conn.ws);
   lobby.network.onHelloMsg(conn, { t: 'hello', version: PROTOCOL_VERSION, delta: stateDeltaVersion(conn.ws), name: session.name, token: session.token }, lobby.now());
@@ -94,10 +101,10 @@ function transferOnHost(lobby, room, applicantId, botId) {
         lobby.removeMember(room, applicantId); lobby.clearResync(applicantId);
         lobby.registry.byPlayerId.delete(applicantId); session.playerId = botId; lobby.registry.byPlayerId.set(botId, session);
         session.roomCode = room.code; session.aiTakeoverFrom = applicantId;
-        if (seat) Object.assign(seat, { isBot: false, connected: false, left: false, ready: false, name: session.name });
+        inheritSeat(room, seat, session.name, false);
         lobby.callMatch(room, 'onDisconnect', botId);
       } else {
-        if (seat) Object.assign(seat, { isBot: false, connected: false, left: true, ready: false });
+        inheritSeat(room, seat, session.name, false, true);
         lobby.callMatch(room, 'onLeave', botId);
       }
       lobby.broadcastState(room);
@@ -196,7 +203,7 @@ function aiTakeoverInProcess(lobby, session, msg) {
   const sync = () => { snapshot(room, votes); lobby.broadcastState(room); };
   if (msg.t === 'room.aiRequest') {
     const bot = m.players.get(msg.botId);
-    if (!room.spectatorOf(session.playerId) || !session.connected || !bot?.isBot || bot.left || !bot.alive) return fail('a spectator must select an active AI');
+    if (!room.spectatorOf(session.playerId) || !session.connected || !bot?.isBot || bot.privateSeat || bot.left || !bot.alive) return fail('a spectator must select an active AI');
     if ([...votes.values()].some(v => v.applicantId === session.playerId || v.botId === msg.botId)) return fail('request already pending');
     const eligible = takeoverVoters(room);
     if (!eligible.length) return fail('no online voter available');

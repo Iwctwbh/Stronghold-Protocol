@@ -16,8 +16,8 @@
     "ai": {
       "strategies": {},
       "forecast": true,
-      "assignments": {},
-      "packages": []
+      "packages": [],
+      "assignments": {}
     },
     "seats": [
       {

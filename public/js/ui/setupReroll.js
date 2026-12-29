@@ -5,7 +5,7 @@ import { actions } from './gameActions.js';
 import { useStore } from '../store.js';
 import { t } from '../../../shared/i18n.js';
 
-export function SetupReroll({ pub, children = null }) {
+export function SetupReroll({ pub }) {
   const myId = useStore((s) => s.me.playerId);
   const online = useStore((s) => s.connection.status === 'online');
   const [busy, setBusy] = useState(false);
@@ -24,8 +24,8 @@ export function SetupReroll({ pub, children = null }) {
   };
   // Any seated player may open or cancel the vote; without a seat (a spectator) there is nothing to reroll, while a
   // running vote stays read-only for them.
-  if (!vote && !me) return children;
-  return html`<section class=${children ? 'brief-reroll brief-reroll--export' : 'brief-reroll'} aria-label=${t('重刷本局')} aria-live="polite">
+  if (!vote && !me) return null;
+  return html`<section class="brief-reroll" aria-label=${t('重刷本局')} aria-live="polite">
     <div class="brief-reroll__text">
       <strong>${vote ? t('重刷本局投票：{agreed}/{total}', { agreed: vote.agreed.length, total: vote.voters.length }) : t('重刷本局')}</strong>
       <span>${vote ? t('全员同意后重新随机战场、领袖、特训敌人和禁用；确认倒计时已暂停。') : t('保留房间和个人配置，重新随机全部开局信息。')}</span>
@@ -45,6 +45,5 @@ export function SetupReroll({ pub, children = null }) {
       ${vote && me ? html`<${Button} disabled=${busy || !online}
         onClick=${() => send(() => actions.cancelReroll(vote.id))}>${t('取消投票')}<//>` : null}
     </div>
-    ${children}
   </section>`;
 }

@@ -20,10 +20,11 @@
 // alone (no separate room.ready round trip that could leave the host "ready" after a failed start).
 // Solo rooms show a single seat.
 // Spectator seats (community report #26, a remake feature): a co-op room shows the 观战席 strip under the seats —
-// the observer count; this fork has no fixed seat cap. Up to three names stay inline, with the host's ✕
+// the count and up to three names stay inline, with the host's ✕
 // (room.removeSpectator). More than three keeps one row: the count, and the same roster the match uses
 // (ui/hud.js SpectatorPill); the host still removes someone from that list. A spectator's own view swaps the ready
-// button for 观战中 and offers 入座 (room.join of the room) while a player seat is free.
+// button for 观战中 and offers 入座 (room.join of the room) while a player seat is free. The last doctor may host
+// from the spectator list, adding AI teammates and starting the simulation with no humans seated.
 // Plugins (DESIGN §32 P1a): the tag under the title — 「原版」 or 「插件 ×N」 — opens the 插件 panel (ui/pluginPanel.js:
 // the host switches the room's plugins, everybody else reads them). With gameplay plugins (§32.6: a content set of its
 // own — the tag reads 「非官方」 too) every seat shows whether its page has loaded and checked the room's content
@@ -56,7 +57,7 @@
 // Texts go through t() (docs/I18N.md).
 
 import { useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
-import { useBotFolderImport, BotRoomSettings, BotSeatStrategy, showBotSeatStrategy } from '../ui/roomAiPanel.js';
+import { BotRoomSettings, BotSeatStrategy, showBotSeatStrategy, useRoomBotImport } from '../ui/roomAiPanel.js';
 import { DIFFICULTY_NAMES, DIFFICULTY_COLORS, MAX_SEATS } from '../../../shared/constants.js';
 import {
   html, Button, Icon, MicroLabel, PingPill, AvatarFrame, DifficultyIcon, Tooltip, Spinner, confirmDialog, doctorNo, Modal,
@@ -75,7 +76,7 @@ import { VersionPicker } from '../ui/versionPicker.js';
 import { DEFAULT_VERSION, REGULATION_SEASON, ladderModes, lobbyVersion, needsContent, offeredDifficulties, roomVersion, seasonOf, serverDefaultVersion, soloTimedOf, soloTimeMsgid, versionLabel } from '../versions.js';
 import { hasScriptConsent, rememberScriptConsent, pageVersion } from '../content.js';
 import { net } from '../net.js';
-import { store, useStore, shallowEqual, emptyMatch, isSpectating, savePref } from '../store.js';
+import { store, useStore, shallowEqual, emptyMatch, savePref } from '../store.js';
 import { data, useData, getConfig } from '../data.js';
 import { chessAvatarUrl, chessPortraitUrl } from '../ui/assetUrls.js';
 import { CARD_KEY, cardStore, setCard, cardOperators, cardContext, cardGroups, cardMatches, rosterOperators, seatOperator, seatCardSkin, seatArtSrc,
@@ -115,9 +116,9 @@ export function roomFacts(room, myId) {
   const humans = occupied.filter((s) => !s.isBot);
   const mine = occupied.find((s) => s.playerId === myId) || null;
   const isHost = room?.hostId != null && room.hostId === myId;
-  const spectators = Array.isArray(room?.spectators) ? room.spectators.filter((s) => s && typeof s === 'object') : [];
-  const watcher = spectators.find(s => s.playerId === myId);
-  const aiOnly = room?.mode === 'coop' && occupied.some(s => s.isBot) && humans.length === 0;
+  const spectators = Array.isArray(room?.spectators) ? room.spectators.filter(s => s && typeof s === 'object') : [];
+  const watcher = myId != null && spectators.find(s => s.playerId === myId);
+  const hostingBots = isHost && !!watcher && room.mode === 'coop' && !humans.length;
   const others = humans.filter((s) => s.playerId !== myId);
   // The host never readies: starting the match is the host's ready (server rule), so the count
   // treats the host as ready — "已就绪 0/1" next to "准许进入模拟" would contradict itself.
@@ -128,21 +129,20 @@ export function roomFacts(room, myId) {
   // checked its content (the host's too); `modded` (非官方) is the plugins' alone
   const modded = isModdedRoom(room);
   const loadsContent = needsContent(room);
-  const contentReady = !loadsContent || (humans.every((s) => s.content === 'ready') && (!aiOnly || watcher?.content === 'ready'));
+  const contentReady = !loadsContent || (humans.every(s => s.content === 'ready') && (!hostingBots || watcher.content === 'ready'));
+  const canHost = isHost && (!!mine || (hostingBots && occupied.length > 0));
   return {
     seats, occupied, humans, mine, isHost, readyHumans, isReady,
     emptySeats: seats.filter((s) => !s).length,
-    canStart: isHost && othersReady && (!!mine || (aiOnly && !!watcher)) && contentReady && (!room?.content?.trusted || humans.every(s => room.content.trusted.consent[s.seat])),
+    canStart: canHost && othersReady && contentReady && (!room?.content?.trusted || humans.every(s => room.content.trusted.consent[s.seat])),
     othersReady,
     modded,
     needsContent: loadsContent,
     // another official version (its seat tags and texts; a gameplay plugin room keeps the plugins' words)
     versionRoom: loadsContent && !modded,
     contentReady,
-    myContent: loadsContent ? (mine?.content || watcher?.content || 'loading') : 'ready',
-    // spectator seats (never players: not in `humans`, never counted for ready / start)
-    spectators,
-    spectating: isSpectating(room, myId),
+    myContent: loadsContent ? ((mine || watcher)?.content || 'loading') : 'ready',
+    spectators, hostingBots, spectating: !!watcher,
   };
 }
 
@@ -154,16 +154,10 @@ export function spectatorStripCompact(count) {
   return count > SPECTATOR_STRIP_INLINE;
 }
 
-/**
- * Why 「转为观战」 is disabled, or '' when a seated player may switch.
- * Match roles are fixed after the start. Before it, the last human can host from the spectator list.
- * @param {any} room
- * @returns {string}
- */
+/** A running match or a saved roster fixes the players' seats. */
 export function spectateSwitchReason(room) {
   if (room?.inMatch) return t('模拟已开始');
-  if (room?.recoveryRound) return t('续玩时不可更改');
-  return '';
+  return room?.recoveryRound ? t('续玩时不可更改') : '';
 }
 
 /**
@@ -318,7 +312,7 @@ function CardPicker({ current, list, others = [], byChar = null, pending = false
  * `portraitDefault` the operator's default one (given when an outfit is worn): a picture that fails to load gives way to
  * the next, the last to the avatar frame.
  */
-function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot, onKick, onInvite, portrait = null, portraitDefault = null, operator = null, onPickCard = null, onSpectate = null, aiRequest = null, fresh = false }) {
+function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot, onKick, onInvite, portrait = null, portraitDefault = null, operator = null, onPickCard = null, onSpectate = null, aiRequest, fresh = false }) {
   const [badArt, setBadArt] = useState([]);
   const coop = room.mode !== 'solo';
   // the 转场 flash: a seat that turns ready (or becomes the host's), and an AI teammate added while the room is open
@@ -349,7 +343,7 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
   const state = offline ? 'offline' : isHostSeat ? 'host' : seat.ready || seat.isBot ? 'ready' : 'waiting';
   const lit = state === 'ready' || state === 'host';
   const art = seat.isBot ? null : seatArtSrc([portrait, portraitDefault], badArt);
-  const showStrategy = seat.isBot && showBotSeatStrategy(room.ai, index, facts.isHost);
+  const strategy = seat.isBot && showBotSeatStrategy(room, index, facts.isHost);
   const canPick = isMe && !seat.isBot && !!onPickCard;
   // an AI teammate's name without its 「AI·」 prefix on a phone (room.css; botNameParts)
   const botPrefix = botNameParts(seat);
@@ -357,13 +351,13 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
       style=${`--i:${index}`}>
     <span class="rseat__clip" aria-hidden="true"></span>
     <header class="rseat__strip"><i></i><span class="num">P${index + 1}</span></header>
-    <div class=${showStrategy ? 'seat__art rseat__art has-ai-strategy' : 'seat__art rseat__art'}>
+    <div class=${strategy ? 'seat__art rseat__art sp-ai-room-card' : 'seat__art rseat__art'}>
       ${art
         ? html`<img key=${art} class="seat__portrait" src=${art} alt="" draggable=${false} onError=${() => setBadArt((b) => (b.includes(art) ? b : [...b, art]))} />`
-        : html`<${AvatarFrame} size="xl" name=${seat.name} seat=${index} bot=${seat.isBot} self=${isMe} ready=${state === 'ready'} offline=${offline} />`}
+        : html`<${AvatarFrame} size="xl" class=${strategy ? 'sp-ai-room-frame' : null} name=${seat.name} seat=${index} bot=${seat.isBot} self=${isMe} ready=${state === 'ready'} offline=${offline} />`}
       <div class="rseat__top">
         ${isHostSeat ? html`<span class="rseat__host"><${Icon} name="crown" />${t('创建者')}</span>` : null}
-        ${seat.isBot ? html`<span class="rseat__bot"><${Icon} name="robot" />${t('AI 队友')}</span>` : null}
+        ${seat.isBot ? html`<span class=${strategy ? 'rseat__bot sp-ai-room-team' : 'rseat__bot'}><${Icon} name="robot" />${t('AI 队友')}</span>` : null}
         ${canPick ? html`<button type="button" class="rseat__pick" data-testid="seat-card-pick" onClick=${onPickCard}
           title=${t('更换名片干员')} aria-label=${t('更换名片干员')}><${Icon} name="edit" /><span>${t('更换立绘')}</span></button>` : null}
         ${consent ? html`<span class="rseat__tag" data-testid="script-consented">${t('已同意')}</span>` : null}
@@ -376,8 +370,8 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
       ${offline ? html`<span class="rseat__lost"><${Icon} name="wifiOff" />${t('连接中断')}</span>` : null}
       <div class="rseat__low">
         ${art ? html`<span class="seat__op">${operator?.name || ''}</span>` : null}
-        ${showStrategy ? html`<${BotSeatStrategy} room=${room} index=${index} myId=${myId} host=${facts.isHost} busy=${!!busy} request=${aiRequest} />` : null}
-        <span class=${`rseat__state seat__state--${state}`}>
+        ${strategy ? html`<${BotSeatStrategy} room=${room} index=${index} myId=${myId} host=${facts.isHost} busy=${busy} request=${aiRequest} />` : null}
+        <span class=${`rseat__state seat__state--${state}${strategy ? ' sp-ai-room-ready' : ''}`}>
           <span class="rseat__box">${lit ? html`<${Icon} name="check" />` : null}</span>
           <span class="rseat__said">${state === 'ready' ? t('已就绪') : state === 'host' ? t('待命中') : state === 'offline' ? t('连接中断') : t('准备中')}</span>
         </span>
@@ -403,13 +397,13 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
 
 /** 观战席: the room's spectators (host: ✕ frees a seat), and 入座 for a spectator while a player seat is free.
  *  More than SPECTATOR_STRIP_INLINE names use SpectatorPill so the strip stays one row (room.css). */
-function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate, folderImport }) {
+function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate, botImport }) {
   if (room.mode === 'solo') return null;
   const reason = spectateSwitchReason(room);
+  const compact = botImport.compact || spectatorStripCompact(facts.spectators.length);
   const canSit = room.recoveryRound ? room.recoveryCanJoin : facts.emptySeats > 0;
-  const compact = spectatorStripCompact(facts.spectators.length);
-  const balance = folderImport && facts.spectators.length > 0;
-  return html`<section class=${`specbar${facts.spectators.length ? '' : ' specbar--empty'}${compact ? ' specbar--compact' : ''}${balance ? ' specbar--balance' : ''}`} aria-label=${t('观战席')}>
+  // an empty bar (no spectator yet: only the count and 转为观战) gives its line up on a short screen (room.css)
+  return html`<section ref=${botImport.bar} class=${`specbar${facts.spectators.length ? '' : ' specbar--empty'}${compact ? ' specbar--compact' : ''}`} aria-label=${t('观战席')}>
     <span class="specbar__label"><${Icon} name="eye" />${t('观战席')}<b class="num">${facts.spectators.length}</b></span>
     ${compact
       ? html`<${SpectatorPill} spectators=${facts.spectators} myId=${myId} isHost=${!!facts.isHost} onRemove=${facts.isHost ? onRemove : null} />`
@@ -421,7 +415,7 @@ function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate, fo
     ${facts.spectating && canSit ? html`<${Button} size="sm" icon="user" disabled=${busy === 'client-ai'} loading=${busy === 'sit'} onClick=${onSit}>${t('入座')}<//>` : null}
     ${facts.mine ? html`<${Button} variant="secondary" size="sm" icon="eye" disabled=${!!reason || !!busy} loading=${busy === 'spectate'}
       title=${reason || t('转为观战')} data-testid="room-spectate" onClick=${onSpectate}>${t('转为观战')}<//>` : null}
-    ${folderImport}
+    ${botImport.strip}
   </section>`;
 }
 
@@ -473,7 +467,7 @@ function AiTakeoverToggle({ option, busy, onToggle }) {
  * ⚙ of the bottom pill (co-op): 同盟设置 — the 模拟难度 (opens 选择模拟协议: the host's 确认, the others' read-only view)
  * and the 「AI 队友最后选择」 switch. Closes on a click outside it or Esc.
  */
-function RoomOptions({ option, takeoverOption, onAiTakeover, soloOption = null, room, isHost, busy, onAiLast, onSoloUnlimited, onDifficulty, difficultyLock, onClose, version = null, aiRequest }) {
+function RoomOptions({ option, takeoverOption, onAiTakeover, soloOption = null, room, isHost, busy, onAiLast, onSoloUnlimited, onDifficulty, onClose, version = null, aiRequest, difficultyLock }) {
   const info = difficultyInfo(room.mode, room.difficulty);
   const title = soloOption ? t('模拟设置') : t('同盟设置');
   useEffect(() => {
@@ -504,7 +498,7 @@ function RoomOptions({ option, takeoverOption, onAiTakeover, soloOption = null, 
       <//>
       ${version.lock ? html`<span class="t-dim">${version.lock}</span>` : null}
     </div>` : null}
-    <${BotRoomSettings} room=${room} host=${isHost} busy=${!!busy} request=${aiRequest} />
+    <${BotRoomSettings} room=${room} host=${isHost} busy=${busy} request=${aiRequest} />
     <${AiTakeoverToggle} option=${takeoverOption} busy=${busy} onToggle=${onAiTakeover} />
     ${soloOption
       ? html`<${SoloUnlimitedToggle} option=${soloOption} busy=${busy} onToggle=${onSoloUnlimited} />`
@@ -614,7 +608,18 @@ export function RoomScreen() {
   // every pick, welcome and content change and retries a RATE / TIMEOUT / OFFLINE refusal (review of PR #813)
   const pickCard = (charId) => { setCard(charId); setPicking(false); };
 
+  const aiRequest = (type, fields) => run('client-ai', () => net.request(type, fields));
+  const botImport = useRoomBotImport(room, me.playerId, busy, aiRequest);
+  if (!room) return null;
   const online = conn.status === 'online';
+  const coop = room.mode !== 'solo';
+  const facts = roomFacts(room, me.playerId);
+  const recoveryLock = room.recoveryRound ? t('续玩时不可更改') : null;
+  const difficultyLock = recoveryLock || (!facts.isHost ? t('由创建者选择') : null);
+  const addBotHint = facts.hostingBots && !facts.occupied.length ? t('请先添加 AI 队友或入座') : null;
+  const myReady = !!facts.mine?.ready;
+  // a laddered room (规程's solo) shows its official mode (规程等级 n · AC-SP-n) instead of the difficulty
+  const info = room.modeId ? modeInfo(room.modeId) : difficultyInfo(room.mode, room.difficulty);
 
   /** Runs one request at a time; resolves true once the server took it (false: not sent, or refused — toasted). */
   const run = async (kind, fn) => {
@@ -628,18 +633,6 @@ export function RoomScreen() {
     }
   };
 
-  const aiRequest = (type, payload) => run('client-ai', () => net.request(type, payload));
-  const curVersion = roomVersion(room);
-  const folderImport = useBotFolderImport({ room, myId: me.playerId, busy: !!busy, gameVersion: curVersion, request: aiRequest });
-  if (!room) return null;
-  const coop = room.mode !== 'solo';
-  const facts = roomFacts(room, me.playerId);
-  // A resumed match keeps its saved seats and rules. The host can still configure its AI.
-  const recoveryLock = room.recoveryRound ? t('续玩时不可更改') : null;
-  const difficultyLock = recoveryLock || (facts.isHost ? null : t('由创建者选择'));
-  const myReady = !!facts.mine?.ready;
-  // a laddered room (规程's solo) shows its official mode (规程等级 n · AC-SP-n) instead of the difficulty
-  const info = room.modeId ? modeInfo(room.modeId) : difficultyInfo(room.mode, room.difficulty);
   const toggleReady = () => run('ready', () => net.request('room.ready', { ready: !myReady }));
   const start = () => run('start', () => net.request('room.start', {}));
   const addBot = () => run('add', () => net.request('room.addBot', {}));
@@ -670,7 +663,8 @@ export function RoomScreen() {
   const spectate = async () => {
     if (inFlight.current) return;
     const ok = await confirmDialog({ title: t('转为观战'),
-      text: facts.isHost && facts.humans.some(s => s.playerId !== me.playerId && s.connected) ? t('转入观战席后，创建者身份将移交给其他博士。有空位时可以重新入座。')
+      text: facts.isHost && facts.humans.some(s => s.playerId !== me.playerId && s.connected)
+        ? t('转入观战席后，创建者身份将移交给其他博士。有空位时可以重新入座。')
         : t('转入观战席后仅观看模拟，有空位时可以重新入座。'), okText: t('转为观战') });
     if (ok) run('spectate', () => net.request('room.spectate', { code: room.code, ...(room.test ? { testAck: true } : {}) }));
   };
@@ -697,7 +691,9 @@ export function RoomScreen() {
 
   const statusLine = !online
     ? html`<span class="t-orange"><${Icon} name="wifiOff" />${t('连接中断，正在重连…')}</span>`
-    : facts.spectating
+    : addBotHint
+      ? html`<span class="t-lo">${addBotHint}</span>`
+    : facts.spectating && !facts.hostingBots
       ? html`<span class="t-lo"><${Icon} name="eye" />${t('观战中 · 不占博士席位，模拟开始后可切换观看各位博士')}</span>`
     : !coop
       ? html`<span class="t-mint">${t('*模拟协议已就绪，准许进入模拟')}</span>`
@@ -766,6 +762,7 @@ export function RoomScreen() {
   const modeName = coop ? t('同盟模拟') : t('独立模拟');
   // the room's version (DESIGN §35.23): the pill and ⚙'s row on a server that enables versions (or in a version room)
   const vote = versionVoteOf(room);
+  const curVersion = roomVersion(room);
   const showVersion = Array.isArray(versions) || curVersion !== DEFAULT_VERSION;
   const versionWhy = !online ? t('连接中断，请稍候重试')
     : vote ? t('切换版本投票进行中，请等投票结束')
@@ -777,7 +774,7 @@ export function RoomScreen() {
   const bannerText = curVersion !== myLobby && Array.isArray(versions) ? t('本房间为「{room}」，离开后恢复你的大厅版本「{mine}」', { room: versionLabel(curVersion), mine: versionLabel(myLobby) }) : null;
   const versionCtl = showVersion ? {
     id: curVersion, editable: versionEditable, lock: versionLock, why: [versionLock || versionWhy, bannerText].filter(Boolean).join(' · ') || null,
-    disabled: versionEditable ? !!versionWhy || !!busy : !!recoveryLock || !Array.isArray(versions),
+    disabled: !!recoveryLock || (versionEditable ? !!versionWhy || !!busy : !Array.isArray(versions)),
     onOpen: () => { setOpts(false); setVersionOpen(true); },
   } : null;
   // (a switch makes every page send its settings again, which share the server's budget of heavy messages with
@@ -806,7 +803,7 @@ export function RoomScreen() {
         <div class="rs-clock">
           <b>${modeName}${room.test ? html` <${TestMark} />` : null}<${VersionTag} room=${room} class="rs-clock__ver" />
             ${pluginMode ? html`<span class="rs-clock__sep"></span><span class="room-mode" data-testid="room-mode">${pluginMode}</span>` : null}</b>
-          <div class="rs-clock__ping">${t('当前延迟')}<${PingPill} ms=${conn.ping} online=${online} />${folderImport.top}</div>
+          <span class="rs-clock__ping">${t('当前延迟')}<${PingPill} ms=${conn.ping} online=${online} />${botImport.clock}</span>
         </div>
         <div class="rs-tools">
           <${Button} variant="secondary" size="sm" square=${true} icon="chart" class="stats-entry" onClick=${openStats} title=${t('统计数据')} aria-label=${t('统计数据')} />
@@ -848,15 +845,15 @@ export function RoomScreen() {
         </ul>
       </aside>`}
     </main>
-    <${SpectatorBar} room=${room} facts=${facts} myId=${me.playerId} busy=${busy} onRemove=${removeSpectator} onSit=${sit} onSpectate=${spectate}
-      folderImport=${folderImport.strip} />
+    ${botImport.picker}
+    <${SpectatorBar} botImport=${botImport} room=${room} facts=${facts} myId=${me.playerId} busy=${busy} onRemove=${removeSpectator} onSit=${sit} onSpectate=${spectate} />
     <${VersionVote} room=${room} />
     ${bannerText ? html`<p class="rs-verbanner" data-testid="version-banner"><${Icon} name="info" />${bannerText}</p>` : null}
 
     <footer class="room-bar rs-foot">
       <div class="rs-foot__left" aria-hidden="true"></div>
       <div class="rs-foot__center">
-        <p class="rs-hint">${coop ? html`<span class="rs-ready num" title=${t('已就绪')}>${facts.humans.map((s) => html`<${Icon} key=${s.playerId} name="user" class=${facts.isReady(s) ? 'is-on' : ''} />`)}<b>${facts.readyHumans}</b>/${facts.humans.length}</span>` : null}<span class="room-bar__status">${statusLine}</span></p>
+        <p class="rs-hint">${coop && facts.humans.length ? html`<span class="rs-ready num" title=${t('已就绪')}>${facts.humans.map((s) => html`<${Icon} key=${s.playerId} name="user" class=${facts.isReady(s) ? 'is-on' : ''} />`)}<b>${facts.readyHumans}</b>/${facts.humans.length}</span>` : null}<span class="room-bar__status">${statusLine}</span></p>
         <div class="rs-pill">
           <button type="button" class=${`rs-pill__diff${difficultyLock ? ' is-ro' : ''}`} disabled=${!difficultyLock && !!busy} onClick=${openProto}
             title=${difficultyLock || t('更改模拟难度')}><${DifficultyIcon} difficulty=${room.difficulty} />${room.modeId ? info.name : DIFFICULTY_NAMES[room.difficulty] ? t(DIFFICULTY_NAMES[room.difficulty]) : ''}<span class="num rs-pill__code">${info.code}</span></button>
@@ -865,12 +862,12 @@ export function RoomScreen() {
           ${aiLast || soloOpt ? html`<button type="button" class=${`rs-pill__gear${opts ? ' is-on' : ''}`} onClick=${() => setOpts((v) => !v)} title=${aiLast ? t('同盟设置') : t('模拟设置')} aria-label=${aiLast ? t('同盟设置') : t('模拟设置')}
             aria-expanded=${opts ? 'true' : 'false'}><${GearGlyph} /></button>` : null}
           ${opts && (aiLast || soloOpt) ? html`<${RoomOptions} takeoverOption=${aiTakeoverOption(room, me.playerId)} onAiTakeover=${setAiTakeover} option=${aiLast} soloOption=${soloOpt} room=${room} isHost=${facts.isHost} busy=${busy} onAiLast=${setAiLast}
-            onSoloUnlimited=${setSoloUnlimited} onDifficulty=${openProto} difficultyLock=${difficultyLock} onClose=${() => setOpts(false)} version=${versionCtl} aiRequest=${aiRequest} />` : null}
+            onSoloUnlimited=${setSoloUnlimited} onDifficulty=${openProto} difficultyLock=${difficultyLock} aiRequest=${aiRequest} onClose=${() => setOpts(false)} version=${versionCtl} />` : null}
         </div>
       </div>
       <div class="room-bar__right rs-foot__right">
         ${facts.isHost
-          ? html`<${Tooltip} text=${facts.canStart ? null : vote ? t('切换版本投票进行中，请等投票结束') : !facts.contentReady ? (facts.versionRoom ? t('仍有博士未载入「{version}」的数据', { version: versionLabel(curVersion) }) : t('仍有博士未载入房间的插件内容')) : t('仍有博士未准备就绪')}>
+          ? html`<${Tooltip} text=${facts.canStart ? null : addBotHint ? addBotHint : vote ? t('切换版本投票进行中，请等投票结束') : !facts.contentReady ? (facts.versionRoom ? t('仍有博士未载入「{version}」的数据', { version: versionLabel(curVersion) }) : t('仍有博士未载入房间的插件内容')) : t('仍有博士未准备就绪')}>
               <${GoButton} label=${t('开始模拟')} loading=${busy === 'start'} disabled=${!facts.canStart || !online || busy === 'start' || busy === 'client-ai' || !!vote} onClick=${start} />
             <//>`
           : facts.spectating

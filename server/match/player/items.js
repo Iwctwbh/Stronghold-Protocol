@@ -48,10 +48,7 @@ export class PlayerItems {
     const policy = this._slotPolicy();
     // [ASSUMED] a second 变形同构体 is refused before anything moves. Official accepts() is always true.
     if (!policy.accepts(target.items || [], rec)) return fail(ERR.BAD_TARGET, 'morph already equipped');
-    const targetRecord = this.fieldRecord(this.gd.chess(target.id));
-    const equipment = { kind: 'equip', id: item.id, item: true, itemUid, name: rec.name ?? null,
-      targetId: target.id, targetUid, targetName: targetRecord?.name ?? null };
-    const logEquip = outcome => this.m.journal?.effect(this, { ...equipment, outcome });
+    const record = this.m.journal?.equipment(this, item, target, rec);
     const consume = typeof rec.kind === 'string' && rec.kind.startsWith('consume_on_equip');
     if (consume) {
       const key = 'item:' + itemKey(item.id);
@@ -79,9 +76,9 @@ export class PlayerItems {
         if (holder && holder.piece.kind === 'chess') this._attach(holder.piece, item);
       }
       // !ev.keep, or the carrier is gone: the consumed item left play. A kept item is on the carrier.
-      const itemLocation = this.find(item.uid);
-      if (!itemLocation) this.releaseItemStock(item);
-      logEquip(itemLocation?.area === 'equipped' ? 'equipped' : 'consumed');
+      const location = this.find(item.uid);
+      if (!location) this.releaseItemStock(item);
+      record?.(location?.area === 'equipped' ? 'equipped' : 'consumed');
       this.stats.itemsEquipped++;
       this.checkItemMerges();
       this.recompute();
@@ -91,11 +88,11 @@ export class PlayerItems {
     if (this.completesItemMerge(item.id)) {
       // an identical normal copy is already owned (equipped somewhere): merge instead of equipping — the golden
       // item goes to the hand (research 04 §2 "copies in hand and on operators both count")
-      if (this._mergeItem(item.id, item)) { logEquip('merged'); this.recompute(); return OK; }
+      if (this._mergeItem(item.id, item)) { record?.('merged'); this.recompute(); return OK; }
       if (!this.find(item.uid)) this.stow(item, { allowTemp: true });
     }
     this._attach(target, item, replaceUid);
-    logEquip('equipped');
+    record?.('equipped');
     this.stats.itemsEquipped++;
     this.m.dispatchItem(this, item, target, 'onEquip', { item, target, golden: !!rec.isGolden, consumed: false });
     this.checkItemMerges();

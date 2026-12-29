@@ -3,9 +3,10 @@
 // (onPrepEnd, PlayerState.endPrep, then COMBAT or the Final Assault / Hidden Core).
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
-import { PHASE, ERR } from '../../../shared/constants.js';
+import { PHASE } from '../../../shared/constants.js';
+import { checkpoint } from '../checkpoint.js';
 import { testSlice } from '../testTrace.js';
-import { DELAYS, OK, fail } from './common.js';
+import { DELAYS } from './common.js';
 import { beginCommandPrep } from '../bandCommands.js';
 
 /**
@@ -26,24 +27,7 @@ export const BOT_PREP_RESERVE_MS = Object.freeze({
   choice: 1000,
 });
 
-import { checkpoint } from '../checkpoint.js';
-
 export class MatchPrep {
-  resumeReady() {
-    this.phase = PHASE.PREP;
-    checkpoint(this, this.opts.resumeBoundary);
-    for (const ps of this.alivePlayers()) {
-      this.journal.preview(ps);
-      if (ps.botControlled && this.opts.resumeBoundary === 'open') {
-        ps.ready = false;
-        this.scheduleBotPrep(ps, ps.seat);
-      }
-    }
-    for (const v of this._viewers()) this._followScout(v);
-    this.markPublic();
-    this.maybeEndPrep();
-  }
-
   enterPrep() {
     this.phase = PHASE.PREP;
     this.sp = null;
@@ -64,13 +48,18 @@ export class MatchPrep {
       }
       ps.recompute();
     }
-    // solo / single-human matches: untimed (soloUntimed); co-op: the round's prepTime
+    this.openPrep(alive);
+  }
+
+  openPrep(alive, restored = null) {
     for (const ps of alive) this.journal.preview(ps);
-    checkpoint(this, 'open');
+    checkpoint(this, restored || 'open');
+    // solo / single-human matches: untimed (soloUntimed); co-op: the round's prepTime
     const secs = this.soloUntimed ? null : this.gd.prepTime(this.round);
-    this.setDecisionDeadline(secs, () => this.prepDeadline());
+    this.setDecisionDeadline(restored ? 0 : secs, () => this.prepDeadline());
     let i = 0;
-    for (const ps of alive) if (ps.botControlled) this.scheduleBotPrep(ps, i++);
+    for (const ps of alive) if (ps.botControlled && restored !== 'ready') this.scheduleBotPrep(ps, i++);
+    if (restored) for (const viewer of this._viewers()) this._followScout(viewer);
     this.markPublic();
     this.maybeEndPrep();
   }
@@ -190,32 +179,10 @@ export class MatchPrep {
     this.maybeEndPrep();
   }
 
-  confirmRound(ps, { round, on }) {
-    if (!this.roundControllers?.has(ps.playerId)) return fail(ERR.SPECTATOR);
-    if (this.phase !== PHASE.PREP || !this.roundConfirmations) return fail(ERR.WRONG_PHASE);
-    if (round !== this.round) return fail(ERR.BAD_TARGET);
-    if (on) this.roundConfirmations.add(ps.playerId);
-    else this.roundConfirmations.delete(ps.playerId);
-    this.markPublic();
-    this.maybeEndPrep();
-    return OK;
-  }
-
-  roundApproved() {
-    return !this.roundControllers || (this.roundControllers.size > 0
-      && [...this.roundControllers].every(id => this.roundConfirmations?.has(id)));
-  }
-
   maybeEndPrep() {
     if (this.phase !== PHASE.PREP || this._prepEndQueued) return;
     const allReady = () => { const alive = this.alivePlayers(); return alive.length > 0 && alive.every((p) => p.ready); };
-    if (!allReady()) return;
-    if (this.roundControllers && !this.roundConfirmations) {
-      this.roundConfirmations = new Set();
-      this.setDeadline(0);
-      this.markPublic();
-    }
-    if (!this.roundApproved()) return;
+    if (!allReady() || !this.roundApproved()) return;
     const round = this.round;
     this._prepEndQueued = true;
     // the prep deadline stays armed until the phase really ends: a player may un-ready before this runs
@@ -241,8 +208,8 @@ export class MatchPrep {
 
   endPrep() {
     if (this.phase !== PHASE.PREP) return;
-    checkpoint(this, 'ready');
     this.roundConfirmations = null;
+    checkpoint(this, 'ready');
     // rehearsals still waiting for a host's answer die with the prep: their bots place the default layout, a late answer
     // is ignored (Match._takeOverRehearsal / MatchRehearsal) and nothing of them runs after the phase ended
     this._cancelRehearsal();

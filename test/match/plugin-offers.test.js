@@ -360,6 +360,13 @@ test('simultaneous plugin offers reach a delegated seat once per sequence and ca
       const rewards = m.offerWin.slice();
       for (const w of rewards) assert.ok(m.handle(playerId, intent(w)).ok);
       m.offersChanged(); // Reconsidering the same two windows must not add duplicate turns.
+      if (connection === 'stay') {
+        const first = m.browserBots.windows.get(bot.seat);
+        // A valid command for the second window cannot spend the first window's request.
+        assert.ok(m.handle(playerId, { t: 'g.aiAction', seat: bot.seat, id: first.request, action: intent(rewards[1]) }).ok);
+        assert.equal(h.lastTo(playerId, 'm.aiDecision').observation.feedback.error, 'BAD_MSG');
+        assert.ok(rewards.every(w => !w.picks.has(bot.playerId)));
+      }
       if (connection === 'resume') m.browserBots.reconnect(playerId, true);
       if (connection === 'disconnect') m.browserBots.disconnect(playerId);
       else for (const w of rewards) {

@@ -8,8 +8,8 @@
 //     override the room / match / socket caps. A global cap of 0 (SP_MAX_ROOMS, SP_MAX_CONNECTIONS) rejects everything,
 //     a per-network cap of 0 (the _PER_ADDR ones) is unlimited; a value that is not a non-negative integer is ignored
 //     with a warning when the server starts, and an explicit startServer() option still wins over the environment;
-//   * SP_MAX_SPECTATORS overrides how many spectator seats a co-op room has (1–8, default MAX_SPECTATORS = 2). Unlike
-//     the global caps, 0 does not turn spectating off: 0, a negative, junk, or a value above 8 warns once and keeps 2;
+//   * SP_MAX_SPECTATORS selects the legacy display count (1–8, default 2). Spectator admission has no per-room cap.
+//   * SP_PLAYER_DECISION_TIME_SCALE scales timed decisions and the official version host watchdog.
 //   * SP_ASSET_INDEX=0 (or the `assetIndex: false` option) → no content-hash index: plain asset URLs, size-mtime ETags
 //     (assetIndex.js); the index of the default public/ persists in .cache/asset-hashes.json;
 //   * SP_VERSIONS ('all' or a comma list of shared/versions.js ids), SP_VERSION_DEFAULT and SP_MAX_VERSION_HOSTS (or the
@@ -137,15 +137,14 @@ export function parseRoomCode(v) {
   return code;
 }
 
-const DEFAULT_DECISION_SCALE = 1000;
-
+/** Shared by the lobby and the version match hosts. An explicit option wins over the environment. */
 export function playerDecisionScaleFrom(opts, log = null) {
   const raw = opts.playerDecisionTimeScale ?? process.env.SP_PLAYER_DECISION_TIME_SCALE?.trim();
-  if (raw == null || raw === '') return DEFAULT_DECISION_SCALE;
+  if (raw == null || raw === '') return 1000;
   const scale = Number(raw);
   if (scale > 0 && scale <= 1000) return scale;
-  log?.warn?.(`[config] invalid SP_PLAYER_DECISION_TIME_SCALE; using ${DEFAULT_DECISION_SCALE}`);
-  return DEFAULT_DECISION_SCALE;
+  log?.warn?.('[http] invalid SP_PLAYER_DECISION_TIME_SCALE, using 1000');
+  return 1000;
 }
 
 /**
@@ -159,6 +158,8 @@ export function lobbyOptionsFrom(opts, log = null) {
   }
   applyEnvLimits(lobbyOptions, LOBBY_LIMIT_ENV, log);
   lobbyOptions.playerDecisionTimeScale = playerDecisionScaleFrom(opts, log);
+  const customMounts = [opts.publicDir, opts.sharedDir, opts.dataDir].filter(Boolean);
+  if (customMounts.length) lobbyOptions.customMounts = customMounts;
   // parseEnvLimit accepts any non-negative integer up to 1_000_000, including 0. Spectator seats are 1–8, and 0 must
   // not turn spectating off, so an out-of-range value warns once more and is dropped (the lobby then keeps 2).
   clampMaxSpectators(lobbyOptions, log);

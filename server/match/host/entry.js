@@ -234,7 +234,7 @@ function create(matchId, opts) {
       send: (playerId, msg) => { post({ type: 'send', matchId, playerId, msg }); return true; },
       broadcast: (msg) => post({ type: 'broadcast', matchId, msg }),
       ...(opts.saveRound === true && { saveRound: value => post({ type: 'checkpoint', matchId, value }) }),
-      ...(opts.publishJournal === true && { publishJournal: (log) => post({ type: 'journal', matchId, log }) }),
+      ...(opts.publishJournal === true && { publishJournal: log => post({ type: 'journal', matchId, log }) }),
       onEnd: (summary) => post({ type: 'end', matchId, summary: plain(summary) }),
       ...(sched ? { scheduler: sched } : {}),
     });

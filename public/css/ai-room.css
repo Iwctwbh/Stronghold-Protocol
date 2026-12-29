@@ -1,0 +1,102 @@
+/* Only added controls live here. The original spectator strip, top bar, seat cards and footer
+   keep their own sizing, positioning and theme in screens/room.css. */
+.sp-ai-room-strip,
+.sp-ai-room-clock {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.sp-ai-room-strip {
+  right: min(.6rem, 3vw);
+  pointer-events: none;
+}
+.sp-ai-room-strip > button,
+.sp-ai-room-clock > button {
+  pointer-events: auto;
+  flex: none;
+  white-space: nowrap;
+  min-height: 24px;
+}
+.sp-ai-room-clock {
+  transform: translateX(-50%);
+}
+.sp-ai-room-clock > button {
+  min-width: 36px;
+  height: 26px;
+  padding: 0 5px;
+  font-size: 12px;
+}
+.sp-ai-room-mini > button {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 3px;
+}
+.sp-ai-room-mini .sp-ai-room-arrow,
+.sp-ai-room-strip .sp-ai-room-short,
+.sp-ai-room-small .sp-ai-room-full { display: none; }
+.sp-ai-room-small .sp-ai-room-short { display: inline; }
+.sp-ai-room-seat {
+  display: grid;
+  gap: .04rem;
+  margin-bottom: .05rem;
+  padding: .07rem;
+  color: var(--text-hi);
+  background: rgba(8, 11, 11, .85);
+  border: 1px solid var(--line-2);
+  text-align: center;
+  font-size: clamp(12px, calc(.15 * var(--t)), 22px);
+  line-height: 1.25;
+}
+.sp-ai-room-label {
+  display: grid;
+  min-width: 0;
+  gap: .04rem;
+}
+.sp-ai-room-seat select,
+.sp-ai-room-seat button {
+  min-width: 0;
+  width: 100%;
+  min-height: max(26px, .36rem);
+  padding: .02rem .06rem;
+  background: #202624;
+  color: inherit;
+  border: 1px solid var(--line-2);
+  font: inherit;
+}
+.sp-ai-room-seat button {
+  color: var(--mint-400);
+  font-weight: 700;
+}
+.sp-ai-room-seat :is(button, select):is(:focus-visible, :hover):enabled {
+  border-color: var(--mint-400);
+}
+.sp-ai-room-seat small {
+  color: var(--amber);
+  font-size: inherit;
+}
+/* Whenever the gap below the avatar is tall enough, keep its native centre. On short cards
+   the selector shares the regular flow and the avatar yields before the action gets clipped. */
+.sp-ai-room-card[data-ai-size="tall"] .sp-ai-room-seat:not([data-prompt]) {
+  position: absolute;
+  inset: auto 0 100%;
+}
+.sp-ai-room-card[data-ai-size="low"] .sp-ai-room-frame,
+.sp-ai-room-card[data-ai-size="short"] .sp-ai-room-frame,
+.sp-ai-room-card[data-ai-size="mini"] .sp-ai-room-frame { visibility: hidden; }
+.sp-ai-room-card[data-ai-size="short"] .sp-ai-room-team,
+.sp-ai-room-card[data-ai-size="mini"] .sp-ai-room-team,
+.sp-ai-room-card[data-ai-size="mini"] .sp-ai-room-ready { display: none; }
+@media (max-height: 520px), (max-width: 900px) {
+  .sp-ai-room-seat {
+    margin: 0;
+    padding: 1px;
+    font-size: clamp(11px, calc(.15 * var(--t)), 13px);
+  }
+  .sp-ai-room-label > span { display: none; }
+  .sp-ai-room-seat select,
+  .sp-ai-room-seat button {
+    min-height: 22px;
+    padding: 1px 2px;
+  }
+}

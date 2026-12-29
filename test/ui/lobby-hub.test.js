@@ -146,11 +146,11 @@ const ally = (props) => AllianceSelect({
   onJoin: () => {}, onSpectate: () => {}, recent: [], marks: [], focusKey: true, ...props,
 });
 
-test('选择同盟方式：观战提示说明席位不限，不再按旧服务器人数上限显示', () => {
+test('选择同盟方式: 观战人数不限 even with a legacy display count', () => {
   const tip = (props) => byClass(ally(props), 'join-spectate')[0].props.title;
-  assert.ok(tip({}).includes('人数不限'), tip({}));
-  assert.ok(tip({ maxSpectators: 6 }).includes('人数不限'), 'legacy spectator metadata no longer caps the UI');
-  assert.ok(!tip({}).includes('最多'), tip({}));
+  for (const maxSpectators of [undefined, 0, 2, 6]) {
+    assert.match(tip({ maxSpectators }), /不占博士席位.*人数不限.*模拟进行中也可进入/);
+  }
 });
 
 test('选择同盟方式: 创建同盟 creates the room at once at the remembered difficulty (changed in the room); the test-room box in test mode', () => {

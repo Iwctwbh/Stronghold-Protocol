@@ -17,9 +17,7 @@ export class MatchUnite {
     this.phase = PHASE.UNITE;
     this.unitePlan = plan;
     const limit = this.wave ? this.wave.timeLimit : 60;
-    const opts = this._uniteOpts(plan, limit);
-    this._journalBattleOptions(opts);
-    const battle = this.newBattle(opts);
+    const battle = this.newBattle(this._uniteOpts(plan, limit), { record: true });
     this.fields = [{ fieldId: 'u', kind: 'unite', players: plan.helpers.map((p) => p.playerId), battle, live: true }];
     this.deadline = this.sched.instant ? 0 : this.sched.now() + Math.round((limit / this.gameSpeed) * 1000);
     this._defaultWatch();

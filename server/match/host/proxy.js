@@ -22,7 +22,7 @@
 // the room's members are told (an m.toast, a message id) and onEnd({ reason, detail }) returns the room to its lobby
 // (`reason`: 'plugin-crash' | 'plugin-hang' | 'plugin-start'; a match of an official version's host — DESIGN §35.23 —
 // 'version-crash' | 'version-hang' | 'version-start', told with the version msgids). A request the worker leaves unanswered for
-// REQUEST_TIMEOUT_MS is answered INTERNAL independently of the host heartbeat deadline.
+// REQUEST_TIMEOUT_MS is answered INTERNAL independently of the heartbeat deadline.
 
 import { ERR } from '../../../shared/constants.js';
 import { msg, wireMessage } from '../../../shared/i18n.js';
@@ -50,7 +50,9 @@ const noopLog = { info() {}, warn() {}, error() {}, debug() {} };
 /** The lobby options a worker can take (JSON-safe: no callbacks, no data, no class). */
 export function wireOptions(opts) {
   const out = {};
-  for (const k of ['roomCode', 'mode', 'difficulty', 'modeId', 'aiPicksLast', 'soloUnlimited', 'seats', 'spectators', 'roundControllers', 'browserBots', 'botStrategySeats', 'botForecast', 'playerDecisionTimeScale', 'seed', 'liveRoom', 'matchNo', 'cs', 'vs', 'requireCs', 'kitted', 'version']) {
+  for (const k of ['roomCode', 'mode', 'difficulty', 'modeId', 'aiPicksLast', 'soloUnlimited', 'seats', 'spectators',
+    'browserBots', 'roundControllers', 'botStrategySeats', 'botForecast', 'playerDecisionTimeScale', 'liveRoom',
+    'seed', 'matchNo', 'cs', 'vs', 'requireCs', 'kitted', 'version']) {
     if (opts[k] !== undefined) out[k] = opts[k];
   }
   // A test room must arrive as a test match. Forwarding these only when the flag is set keeps every other
@@ -59,9 +61,10 @@ export function wireOptions(opts) {
     out.test = true;
     if (typeof opts.hostId === 'string') out.hostId = opts.hostId;
   }
-  if (opts.saveRound) out.saveRound = true;
-  if (opts.resumeBytes) Object.assign(out, { resumeBytes: opts.resumeBytes, resumeBoundary: opts.resumeBoundary });
+  // A child receives capability flags. Callbacks and storage are parent-side only.
+  if (typeof opts.saveRound === 'function') out.saveRound = true;
   if (typeof opts.publishJournal === 'function') out.publishJournal = true;
+  if (opts.resumeBytes) Object.assign(out, { resumeBytes: opts.resumeBytes, resumeBoundary: opts.resumeBoundary });
   // Rule switches ride with the content set. A room that declares none keeps today's worker payload.
   if (opts.rules && typeof opts.rules === 'object' && !Array.isArray(opts.rules)) out.rules = opts.rules;
   return out;
@@ -142,6 +145,7 @@ export class MatchProxy {
   onDisconnect(playerId) { this._notify('onDisconnect', [playerId]); }
   onReconnect(playerId, resumed = false) { this._notify('onReconnect', [playerId, resumed]); }
   onLeave(playerId) {
+    // An abandoned match may settle during onLeave. Keep routing its journal through the reply.
     if (this.opts.publishJournal) void this._request('onLeave', [playerId]);
     else this._notify('onLeave', [playerId]);
   }
@@ -197,17 +201,17 @@ export class MatchProxy {
       this._forgetIfDone();
       return;
     }
-    if (m.type === 'checkpoint') {
-      if (!this.disposed) this.opts.saveRound?.(m.value);
-      return;
-    }
     if (m.type === 'journal') {
       if (this.journalSaved) return;
       this.journalSaved = true;
-      this.opts.publishJournal?.(m.log);
+      try { this.opts.publishJournal?.(m.log); } catch (e) { this.log.error?.('[match] journal failed', e); }
       return;
     }
     if (this.disposed) return;
+    if (m.type === 'checkpoint') {
+      try { this.opts.saveRound?.(m.value); } catch (e) { this.log.error?.('[match] checkpoint failed', e); }
+      return;
+    }
     if (m.type === 'send') { try { this.opts.send(m.playerId, m.msg); } catch (e) { this.log.error?.(`[match ${this.roomCode}] send failed`, e); } return; }
     if (m.type === 'broadcast') { try { this.opts.broadcast(m.msg); } catch (e) { this.log.error?.(`[match ${this.roomCode}] broadcast failed`, e); } return; }
     if (m.type === 'end') { this._end(m.summary ?? null); return; }

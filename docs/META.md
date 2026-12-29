@@ -1175,7 +1175,7 @@ leaker's own capsule / row (`ui/hud.js uniteRemaining`) and the leakers' team ro
 The client's stored loadout and `m.private.loadout` / `ops` must agree after a successful sync. In `public/js/ui/loadoutSync.js`, edits and `welcome` invalidate preparation still awaiting game data, so an older payload cannot overwrite a newer reset on the session or seat, or enter the next match (DESIGN §16, DESIGN §30.17). Request reply ordering, debounce, close flush and retry/lock handling remain unchanged.
 
 `m.public` (throttled ≤ 10/s, only sent when it changed) carries the DESIGN fields plus: `drawnDisabledBonds` (the 3+4
-drawn set; `disabledBonds` = drawn ∪ the mode's static list), `hiddenBossId` (once the hidden round is reached), `bossRound`, `hiddenRound`, `spRound`,
+drawn set; `disabledBonds` = drawn ∪ the mode's static list), `hiddenBossId`, `bossRound`, `hiddenRound`, `spRound`,
 `combatMode` (`'client'` | `'server'`), `fields[].progress { killed, total, done }` (teammates' progress UI), `paused`
 (solo pause, §1.3a),
 `players[].autoplay`, `players[].uniteLeft` (UNITE, leakers only: their enemies still standing, uncapped — §4),
@@ -1253,7 +1253,7 @@ used by `normalizeSnapshot`). Legacy server-run mode only: client-side combat se
 `m.result` (unicast to every human, `playerId` = the recipient) = `{ victory, roundsPassed, hiddenReached,
 hiddenCleared, reason: 'victory'|'defeat'|'eliminated'|'abandoned'|'error', teamLp (merged Final Assault LP, null before
 it; players[].lp are the alive players' shares), modeId, difficulty, stageId, bossId,
-hiddenBossId? (once reached), seed? (test and offline matches), durationMs, players:[{ playerId, seat, name, isBot, left, alive, victory (the team won AND this
+hiddenBossId, seed, durationMs, players:[{ playerId, seat, name, isBot, left, alive, victory (the team won AND this
 player was still in at the end), roundsPassed,
 eliminatedRound, creditedKills, lp, bandId, lineup:[{ id, golden, tier, row, col, items }], bonds, stats:{ dmgDealt, kills, leaks, gold,
 refreshes, merges, itemsEquipped, bossDamage, activatedLayers, lpLost, perfectRounds }, title:{ id, name, picId, text }|null,
@@ -1478,9 +1478,7 @@ prep after the official income/shop draw and 机变 draft. No offers means the o
 no state. Hidden-round `g.test round` LP initialization follows the actual round-start continuation, including a
 blocking `battleCheck` window. Failed grants leave the seat unpicked; auto/bot fallback tries available slots in order
 and skips when none grants [ASSUMED]. Native `g.offer`/`g.offerRefresh` use plugin id, local window id, sequence and slot; `m.public.offers` is a
-reconnectable, spectator-readable snapshot. Built-in bots resolve immediately. A delegated seat processes concurrent
-offers in sequence, then receives the still-valid card or prep turn. A plugin grant that exhausts the draft ends it
-after the grant is recorded, even on an untimed turn. A delayed bot pick rechecks stock. Sources, bounds and [ASSUMED] defaults are
+reconnectable, spectator-readable snapshot. Bots resolve immediately. Sources, bounds and [ASSUMED] defaults are
 [PLUGINS §10b](PLUGINS.md#10b-offers--interaction-windows); test journals carry declarations and intents.
 
 ### Optional adaptive AI search
@@ -1523,12 +1521,6 @@ returns each one and restores its old id if the return fails. UID, metadata and 
 the original item. See [the match rule and footage](design/match.md#stainless-upgraded-equipment-return).
 
 
-## Client AI and operation journals
-
-The [client AI interface](CLIENT-AI.md) covers browser packages and action windows. The [observation and journal reference](CLIENT-AI-HANDOFF.md) covers the two-controller ready gate, export and server archive.
-A delegated AI uses the room preparation deadline. When the room allows unlimited preparation, both the server and the Worker wait without an independent timeout. The 64-action limit and the five-second limit on other AI decisions still apply.
-Delegated seats receive their active bounty cards and latest settled battle summary. The browser keeps a history of the summaries it received for that seat. Enemy previews identify the gate; the public wave templates describe possible routes.
-
 临时盟约层数结算（维护者 2026-11-18 确认）：休整期结束到下一次进入休整期共用一个临时池。
 写入战后余额时仅保留已知盟约的有限正数，向下取整并封顶 10000；空结果清除旧余额。
 装备、盟约与驻守的普通／Boss 战斗通过 `tempLayerGains` 保存余额；本人战斗结束及 SETTLE 都不转换。
@@ -1545,7 +1537,3 @@ Highest-layer selection considers stacking bonds only. See [official recordings]
 
 Covenant versions retain hidden permanent and temporary balances, highest-layer targeting, totals and helper
 ranking as recorded by PRTS. The existing covenant 余 strategy still skips `noStack` targets.
-
-### Restoring preparation
-
-[Browser recovery](CLIENT-AI-HANDOFF.md#浏览器存档与续玩) restores the player records, shared stocks, wave plans, pairings, setup state, random streams and private battle key into a fresh scheduler. Open snapshots follow prep-start grants. Ready snapshots precede temp cleanup and prep-end grants. Neither path rerolls the shop. A new match identity isolates timers, controller votes, client strategies and results. Restore tests are in test/recovery.test.js and test/match/version-host.test.js.

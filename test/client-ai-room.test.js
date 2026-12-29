@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { Lobby } from '../server/lobby.js';
+import { SessionRegistry } from '../server/net.js';
+import { SIM_WORKER_CSP } from '../server/http/csp.js';
 import { startServer } from '../server/index.js';
 import { TestClient } from './helpers/wsClient.js';
 import { DEFAULT_VERSION } from '../shared/versions.js';
@@ -12,6 +16,111 @@ import { VirtualScheduler } from '../server/match/scheduler.js';
 import { makeMatch } from './match/harness.js';
 import { deriveSeed } from '../server/sim/rng.js';
 import { attachBrowserBots, readBrowserBot } from '../public/js/browserBots.js';
+
+test('the host selects a build, the owner accepts it, and a new seat never inherits the delegation', t => {
+  const registry = new SessionRegistry();
+  const lobby = new Lobby({ registry });
+  t.after(() => lobby.shutdown());
+  const user = name => Object.assign(registry.create(name), { connected: true });
+  const host = user('Host'), runner = user('Runner'), other = user('Other');
+  assert.ok(lobby.create(host, { mode: 'coop' }).ok);
+  const room = lobby.roomOf(host);
+  assert.ok(lobby.spectate(runner, { code: room.code }).ok);
+  assert.ok(lobby.spectate(other, { code: room.code }).ok);
+  assert.ok(lobby.addBot(host).ok);
+  const request = (actor, t, args = {}) => lobby.onMessage(actor, { t, ...args });
+  const build = 'f'.repeat(64);
+  const manifest = { id: 'example', version: '1.2.3', name: 'Example', gameVersion: DEFAULT_VERSION, build };
+  const offer = { seat: 1, playerId: runner.playerId, build };
+  const accept = { seat: 1, build };
+  const delegated = () => room.botConfig.matchOptions(room).browserBots;
+  assert.equal(request(runner, 'room.aiRegister', { ...manifest, gameVersion: 'act1autochess' }).error, 'BAD_TARGET');
+  assert.ok(request(runner, 'room.aiRegister', manifest).ok);
+  assert.equal(request(runner, 'room.aiRegister', { ...manifest, name: 'Different' }).error, 'BAD_TARGET');
+  assert.equal(request(other, 'room.aiAssign', offer).error, 'NOT_HOST');
+  assert.equal(request(host, 'room.aiAssign', { ...offer, seat: 0 }).error, 'BAD_TARGET');
+  assert.ok(request(host, 'room.aiAssign', offer).ok);
+  assert.equal(delegated(), undefined);
+  assert.equal(request(other, 'room.aiAccept', accept).error, 'BAD_TARGET');
+  assert.equal(request(runner, 'room.aiAccept', { ...accept, build: 'e'.repeat(64) }).error, 'BAD_TARGET');
+  assert.ok(request(runner, 'room.aiAccept', accept).ok);
+  assert.deepEqual(delegated(), [{ ...offer, accepted: true, bundle: manifest }]);
+  assert.ok(lobby.join(runner, { code: room.code }).ok);
+  assert.equal(delegated().length, 1);
+  runner.connected = false;
+  lobby.onDisconnect(runner);
+  assert.equal(delegated(), undefined);
+  assert.deepEqual(room.toState().ai.packages, []);
+  runner.connected = true;
+  lobby.onHello(runner, { resumed: true });
+  assert.equal(delegated().length, 1);
+  assert.ok(lobby.removeBot(host, { seat: 1 }).ok);
+  assert.ok(lobby.addBot(host).ok);
+  assert.equal(delegated(), undefined);
+  assert.deepEqual(room.toState().ai.assignments, {});
+  assert.ok(lobby.leave(runner).ok);
+  assert.deepEqual(room.toState().ai.packages, []);
+});
+
+test('the client AI protocol rejects source, invalid builds and unrecognized fields without changing normal intents', () => {
+  const register = { t: 'room.aiRegister', id: 'example', name: 'Bot', version: '1.2.3',
+    gameVersion: DEFAULT_VERSION, build: 'a'.repeat(64) };
+  assert.equal(validateC2S(register), null);
+  assert.ok(validateC2S({ ...register, sources: { 'bot.js': '' } }));
+  assert.ok(validateC2S({ ...register, id: 'invalid/id' }));
+  assert.ok(validateC2S({ ...register, build: 'x'.repeat(64) }));
+  assert.ok(validateC2S({ t: 'room.aiAssign', seat: 0, playerId: 'player' }));
+  assert.ok(validateC2S({ t: 'g.aiAction', seat: 0, id: 'd', action: null, $optional: [] }));
+  assert.ok(validateC2S({ t: 'g.aiLoadout', entries: { chess: { skill: 1, module: null } } }));
+  assert.equal(validateC2S({ t: 'g.refresh', oldField: 'retained' }), null);
+});
+
+test('only the two SES worker entry points receive the dedicated policy', async t => {
+  const app = await startServer({ port: 0, host: '127.0.0.1', assetIndex: false, studio: false, quiet: true });
+  t.after(() => app.close());
+  const policy = async path => {
+    const reply = await fetch('http://127.0.0.1:' + app.port + path, { method: 'HEAD' });
+    assert.equal(reply.status, 200, path);
+    return reply.headers.get('content-security-policy');
+  };
+  for (const path of ['/js/browserBotWorker.js', '/js/%62rowserBotWorker.js?v=1', '/js/battle/simWorker.js']) {
+    assert.equal(await policy(path), SIM_WORKER_CSP);
+  }
+  for (const path of ['/', '/js/browserBots.js', '/shared/plugins/sandbox.js', '/sw.js']) {
+    assert.doesNotMatch(await policy(path), /unsafe-eval/);
+  }
+});
+
+test('worker strategies get private buffers and relative modules without the gameplay SDK or browser globals', () => {
+  // SES lockdown changes global intrinsics. Exercise it inside an independent JS realm.
+  const source = `
+    import { parse } from 'acorn';
+    import assert from 'node:assert/strict';
+    import { initializeSandbox, loadBotModules } from './shared/plugins/sandbox.js';
+    await initializeSandbox({ loadSES: () => import('ses') });
+    const load = sources => loadBotModules(sources, parse);
+    const files = {
+      'bot.js': "import { read } from './data/math.js'; let calls = 0; export default () => read(++calls);",
+      'data/math.js': 'function* values(n) { yield n ** 2; } export const read = n => new Float32Array([...values(n)])[0];',
+    };
+    const decide = load(files);
+    assert.equal(decide(), 1);
+    assert.equal(decide(), 4);
+    assert.equal(load(files)(), 1);
+    const powers = load({ 'bot.js': 'export default () => [typeof fetch,typeof process,typeof Date,typeof SharedArrayBuffer,typeof Math.random];' });
+    assert.ok(powers().every(type => type === 'undefined'));
+    for (const spec of ['sp:sdk@1', './missing.js', '../outside.js']) {
+      assert.throws(() => load({ 'bot.js': "import '" + spec + "'; export default () => null;" }), /PLUGIN_SANDBOX_IMPORT/);
+    }
+    assert.throws(() => load({ 'bot.js': "import './bot.js';" }), /PLUGIN_SANDBOX_IMPORT/);
+    assert.throws(() => load({ 'bot.js': 'export default async () => null;' }), /PLUGIN_SANDBOX_SYNTAX/);
+    assert.throws(() => load({ 'bot.js': ' '.repeat(6 * 1024 * 1024 + 1) }), /PLUGIN_SANDBOX_LIMIT/);
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+    cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 10_000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
 
 test('client AI failure reasons accompany only an explicit null action', () => {
   assert.match(validateC2S({ t: 'room.setBotOpInterval', ms: 0 }), /^unknown type/);
