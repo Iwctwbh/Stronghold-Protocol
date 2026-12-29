@@ -39,7 +39,6 @@ import { uiUrl, chessAvatarUrl, chessPortraitUrl, itemIconUrl, medalIconUrl } fr
 import { identity } from '../net.js';
 import { TITLE_HEX_SECTORS, titleSectorClip } from '../ui/titleHexagon.js';
 import { store, createStore, useStore, selectRoute } from '../store.js';
-import { Archives } from './archive.js';
 import { ResultView } from './result.js';
 import { toast, toastError } from '../ui/toasts.js';
 import {
@@ -83,7 +82,6 @@ const TABS = [
   { id: 'bands', name: N_('盟约&策略'), micro: 'ALLIANCES / STRATEGIES' },
   { id: 'totals', name: N_('战斗累计'), micro: 'COMBAT TOTALS' },
   { id: 'history', name: N_('对局记录'), micro: 'HISTORY' },
-  { id: 'archive', name: N_('本地存档'), micro: 'ARCHIVE' },
 ];
 
 const pct = (n, d) => (d > 0 ? `${Math.round((n / d) * 100)}%` : '—');
@@ -615,8 +613,28 @@ function clearReplayVersion() {
   if (store.get().replayVersion != null) store.set({ replayVersion: null });
 }
 
+// Keep the replay/restore dependency graph off the original title and statistics startup path.
+export const loadArchiveViewer = () => import('./archive.js');
+
+function ArchivePage() {
+  const [viewer, setViewer] = useState(null);
+  useEffect(() => {
+    let open = true;
+    loadArchiveViewer().then(
+      (module) => { if (open) setViewer(module); },
+      () => { if (open) setViewer(false); },
+    );
+    return () => { open = false; };
+  }, []);
+  if (viewer === false) return html`<p class="st-empty" role="alert">${t('本地存档读取失败')}</p>`;
+  if (!viewer) return html`<div class="st-loading"><${Spinner} size="md" /></div>`;
+  return html`<${viewer.Archives} close=${closeStats} />`;
+}
+
 /** The overlay, rendered while open (its data hooks run only then). */
-function StatsScreen({ tab }) {
+function StatsScreen({ tab: statsTab }) {
+  const [archive, setArchive] = useState(false);
+  const tab = archive ? 'archive' : statsTab;
   const ready = useData('config', 'bands', 'bonds', 'assets');
   const gd = useMemo(() => makeLookups(ready), [ready, data.locale(), data.contentId()]);
   const [stats, setStats] = useState(() => loadStats());
@@ -709,7 +727,8 @@ function StatsScreen({ tab }) {
     <${Replay} rec=${replay} onBack=${closeReplay} />
   </div>`;
 
-  const tabInfo = TABS.find((x) => x.id === tab) || TABS[0];
+  const tabInfo = TABS.find((x) => x.id === statsTab) || TABS[0];
+  const archiveLabel = archive ? t('返回统计') : t('本地存档');
   const empty = !stats.records.length;
   return html`<div class="st" role="dialog" aria-modal="true" aria-label=${t('统计数据')} tabindex="-1" ref=${boxRef}>
     <div class="st__bg" aria-hidden="true"></div>
@@ -718,26 +737,30 @@ function StatsScreen({ tab }) {
         <${Button} variant="ghost" size="md" icon="chevronLeft" class="st-back" onClick=${closeStats} aria-label=${t('返回')} title=${t('返回 (Esc)')}>${t('返回')}<//>
       </div>
       <div class="st-top__center">
-        <${MicroLabel} tone="mint">STATISTICS // ${tabInfo.micro}<//>
+        <${MicroLabel} tone="mint">STATISTICS // ${archive ? 'ARCHIVE' : tabInfo.micro}<//>
         <div class="st-tabs" role="tablist" aria-label=${t('统计数据')}>
           ${TABS.map((x) => html`<button key=${x.id} type="button" role="tab" aria-selected=${x.id === tab ? 'true' : 'false'} data-tab=${x.id}
-            class=${cx('st-tab', x.id === tab && 'is-on')} onClick=${() => statsStore.set({ tab: x.id })}>${t(x.name)}</button>`)}
+            class=${cx('st-tab', x.id === tab && 'is-on')} onClick=${() => { setArchive(false); statsStore.set({ tab: x.id }); }}>${t(x.name)}</button>`)}
         </div>
       </div>
-      <div class="st-top__right" hidden=${tab === 'archive'}>
+      <div class="st-top__right" hidden=${archive}>
         <${Button} variant="ghost" size="sm" data-testid="stats-export" disabled=${empty || stats.newer} onClick=${doExport} title=${t('导出为文件（可在别的设备上导入）')}>${t('导出')}<//>
         <${Button} variant="ghost" size="sm" data-testid="stats-import" disabled=${stats.newer} onClick=${() => fileRef.current?.click()} title=${t('从导出的文件导入（与现有记录合并）')}>${t('导入')}<//>
         <input ref=${fileRef} type="file" accept="application/json,.json" hidden onChange=${doFile} />
         <${Button} variant="secondary" size="sm" data-testid="stats-clear" disabled=${empty || stats.newer} onClick=${doClear} title=${t('清空本机的统计数据')}>${t('清空')}<//>
       </div>
     </header>
-    ${tab !== 'archive' && html`<p class="st-note"><${Icon} name="info" />${t('本机数据：只保存在这个浏览器里，不会上传到服务器；同盟对局里队友的代号也会存在本机（导出文件里也有）。')}</p>
+    ${!archive && html`<p class="st-note"><${Icon} name="info" />${t('本机数据：只保存在这个浏览器里，不会上传到服务器；同盟对局里队友的代号也会存在本机（导出文件里也有）。')}</p>
     ${stats.damaged ? html`<p class="st-note is-warn"><${Icon} name="warn" />${t('本机保存的统计数据无法读取，已另存为备份，从现在起重新记录。')}</p>` : null}
-    ${stats.dropped ? html`<p class="st-note is-warn"><${Icon} name="warn" />${t('有 {n} 条记录已损坏，已忽略。', { n: stats.dropped })}</p>` : null}
-    <${VersionFilter} records=${stats.records} value=${versionPick} shown=${shown} />`}
+    ${stats.dropped ? html`<p class="st-note is-warn"><${Icon} name="warn" />${t('有 {n} 条记录已损坏，已忽略。', { n: stats.dropped })}</p>` : null}`}
+    <div class="st-archive-tools">
+      ${!archive && html`<${VersionFilter} records=${stats.records} value=${versionPick} shown=${shown} />`}
+      <${Button} size="sm" class="st-archive-entry" data-tab="archive" data-testid="stats-archive"
+        icon=${archive ? 'chevronLeft' : 'book'} title=${archiveLabel} onClick=${() => setArchive(!archive)}>${archiveLabel}<//>
+    </div>
     <div class="ui-slot" data-ui-slot="stats.tab" aria-label=${t('界面插件')} dangerouslySetInnerHTML=${{ __html: '' }}></div>
     <main class="st-body" data-tab=${tab}>
-      ${tab === 'archive' ? html`<${Archives} close=${closeStats} />`
+      ${tab === 'archive' ? html`<${ArchivePage} />`
         : !ready ? html`<div class="st-loading"><${Spinner} size="md" /></div>`
         : stats.newer ? html`<p class="st-empty">${t('检测到更新版本的统计数据，请先升级客户端再查看，以免覆盖数据。')}</p>`
           : empty ? html`<p class="st-empty">${t('还没有记录 —— 完成一局对局后，这里会开始积累。')}</p>`

@@ -115,7 +115,7 @@ test('the room screen: the strip between the 观战席 and the footer, the versi
   const src = readFileSync(path.join(ROOT, 'public/js/screens/room.js'), 'utf8');
   assert.match(src, /<\$\{SpectatorBar\}[\s\S]*?\/>\s*<\$\{VersionVote\} room=\$\{room\} \/>/);
   assert.match(src, /data-testid="room-version"/);
-  assert.match(src, /disabled=\$\{!facts\.canStart \|\| !online \|\| busy === 'start' \|\| !!vote\}/);
+  assert.match(src, /disabled=\$\{!facts\.canStart \|\| !online \|\| busy === 'start' \|\| busy === 'client-ai' \|\| !!vote\}/);
   // gameplay plugins no longer block a proposal on the page: the server checks their manifest versions
   assert.doesNotMatch(src, /facts\.modded \? t\('请先关闭改变玩法的插件'\)/);
   assert.match(src, /data-testid="version-banner"/);

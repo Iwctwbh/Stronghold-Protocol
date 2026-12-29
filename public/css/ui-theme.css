@@ -211,8 +211,6 @@ html[data-sp-slice~="prep_ready"] .readybtn:not(.readybtn--pf) {
   border-image-slice: var(--sp-slice-prep_ready);
   border-image-repeat: stretch;
 }
-/* Some themes have thick sliced borders. Keep the label on one line even with the Space hint. */
-html[data-sp-slice~="prep_ready"] .readybtn:not(.readybtn--pf) .readybtn__label { white-space: nowrap; }
 html[data-sp-slice~="chess_frame_normal"] .scard.scard--t1,
 html[data-sp-slice~="chess_frame_normal"] .scard.scard--t2,
 html[data-sp-slice~="chess_frame_normal"] .scard.scard--t3,
@@ -630,8 +628,8 @@ html[data-sp-slot~="shop_shadow"] .shopbg__layer--bg_shadow { display: none; }
 
 /* ---- our own interface (§37.455) -----------------------------------------------------------
    Painted only inside a match (html[data-sp-match], set while GameScreen is mounted) and only while the slot is
-   on the root. 自制界面跟随主题 off never sets these slots. Dialogs and panels use ::before. Side and menu buttons
-   use ::after so devices.css can keep their centred ::before touch targets. The avatar frame leaves the centre empty so the
+   on the root. 自制界面跟随主题 off never sets these slots. A sliced dialog / panel / side / menu button is a frame
+   on ::before (centre included). The avatar frame is on ::after and, with a slice, leaves the centre empty so the
    portrait and the dead / left marks stay. The self and watched rings are box-shadows on .pavatar and stay.
    These elements are the same in a 盟约 match and a 规程 match. */
 
@@ -727,7 +725,7 @@ html[data-sp-match][data-sp-slot~="own_side_button"]:not([data-sp-slice~="own_si
 html[data-sp-match][data-sp-slice~="own_side_button"] .effect {
   position: relative; isolation: isolate; background-color: transparent; border-color: transparent;
 }
-html[data-sp-match][data-sp-slice~="own_side_button"] .effect::after {
+html[data-sp-match][data-sp-slice~="own_side_button"] .effect::before {
   content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   border: 0 solid transparent; border-image-repeat: stretch;
   border-image-source: var(--sp-img-own_side_button);
@@ -746,9 +744,9 @@ html[data-sp-match][data-sp-slot~="own_menu_button"]:not([data-sp-slice~="own_me
 html[data-sp-match][data-sp-slice~="own_menu_button"] :is(.gm__corner .gm__gear, .gm__corner .ewheel__btn:not(.has-sprite), .gm .fsbtn) {
   position: relative; isolation: isolate; background-color: transparent; border-color: transparent;
 }
-html[data-sp-match][data-sp-slice~="own_menu_button"] .gm__corner .gm__gear::after,
-html[data-sp-match][data-sp-slice~="own_menu_button"] .gm__corner .ewheel__btn:not(.has-sprite)::after,
-html[data-sp-match][data-sp-slice~="own_menu_button"] .gm .fsbtn::after {
+html[data-sp-match][data-sp-slice~="own_menu_button"] .gm__corner .gm__gear::before,
+html[data-sp-match][data-sp-slice~="own_menu_button"] .gm__corner .ewheel__btn:not(.has-sprite)::before,
+html[data-sp-match][data-sp-slice~="own_menu_button"] .gm .fsbtn::before {
   content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   border: 0 solid transparent; border-image-repeat: stretch;
   border-image-source: var(--sp-img-own_menu_button);

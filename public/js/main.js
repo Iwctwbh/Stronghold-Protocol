@@ -65,7 +65,7 @@ import { isCombatPhase } from './ui/gameLogic/phases.js';
 import { registerImportedAssetWorker } from './assetCache.js';
 import { LoadoutHost } from './screens/loadout.js';
 import { ThemeScreenHost } from './screens/themeScreen.js';
-import { StatsHost, useStatsOpen } from './screens/stats.js';
+import { StatsHost, useStatsOpen, loadArchiveViewer } from './screens/stats.js';
 import { LobbyPluginHost } from './ui/pluginTag.js';
 import { CoveredVersionVote } from './ui/versionVote.js';
 import { installRehearsal } from './battle/rehearsal.js';
@@ -227,6 +227,9 @@ function onRoomState(msg) {
     return;
   }
   const prevRoom = store.get().room;
+  // Warm the optional reader while connected so a later disconnect does not prevent a local export.
+  // Archive writes are wired at boot and never wait for this import.
+  if (!prevRoom || prevRoom.code !== room.code) void loadArchiveViewer().catch(() => {});
   // A (new) match starts: forget the previous match's state so stale results never show.
   if (room.recoveryRound && !room.inMatch && !prevRoom?.recoveryRound) store.set({ match: emptyMatch() });
   else if (room.inMatch && !(prevRoom && prevRoom.inMatch && prevRoom.code === room.code)) store.set({ match: emptyMatch() });

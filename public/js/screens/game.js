@@ -1663,6 +1663,8 @@ function MatchScreen() {
     const screen = hudElRef.current?.parentElement;
     if (!screen) return undefined;
     const onDown = (e) => {
+      // Keep the relocated Export button under the pointer until the click arrives.
+      if (live.current.detail && e.target?.closest?.('.gm--prep.has-left-detail .gm-journal-control--corner')) return;
       if (!live.current.detail || e.target?.closest?.('.dpanel, .bpop, .bslot, .dbond')) return;
       if (e.target?.closest?.('.gm__field') && !closesOnFieldPress(live.current.detail)) return;
       setDetail(null);
@@ -1861,6 +1863,12 @@ function MatchScreen() {
       // dialogs / the guide / the theme screen (更换主题, §37.404) own the keyboard; behind the 本局信息 / 敌方情报 drawer
       // only Esc (closing it) acts
       if (shortcutBlocked(act, { modal: !!document.querySelector('.modal, .guide, .tscr'), drawer: !!L.drawer })) return;
+      // An AI-only room's designated spectators own their confirmation even while viewing another board.
+      if (act === 'ready' && L.spectator && L.pub?.phase === PHASE.PREP && L.pub.roundReady?.controllers.includes(L.myId)) {
+        e.preventDefault();
+        toggleReady(!L.pub.roundReady.ready.includes(L.myId));
+        return;
+      }
       // Spectating, eliminated, watching another board, or AI 托管: prep shortcuts do nothing. Esc still closes,
       // except a pending 教鞭 choice, whose overlay keeps Escape. Solo pause is below and does not run for these seats.
       const suspended = prepShortcutsSuspended({
@@ -1902,13 +1910,7 @@ function MatchScreen() {
         togglePauseRef.current(!L.paused);
         return;
       }
-      if (L.pub?.phase !== PHASE.PREP) return;
-      if (act === 'ready' && L.spectator && L.pub.roundReady?.controllers.includes(L.myId)) {
-        e.preventDefault();
-        toggleReady(!L.pub.roundReady.ready.includes(L.myId));
-        return;
-      }
-      if (!L.priv) return;
+      if (L.pub?.phase !== PHASE.PREP || !L.priv) return;
       e.preventDefault(); // a focused HUD button must not also activate (Space, or any key bound) — see shortcutFor
       if (act === 'ready' && e.target instanceof HTMLElement && e.target.closest('button, [role="button"]')) e.target.blur();
       if (act === 'ready') {
@@ -1987,6 +1989,7 @@ function MatchScreen() {
   const watchedFid = watchingOther ? watching : (cc && combat && !alive && battleState && battleState.watch && battleState.kind === 'normal' ? battleState.fieldId : null);
   // the ‹ › pill: on the 联防 / 最终攻势 field on screen — also one watched with 前往查看 (a leaker, an eliminated spectator)
   const layers = cc && combat && field && field.local && (!watchingOther || field.fieldId === watching) ? cameraLayers(field, pub, myId) : [];
+  const sharedCamera = spectator && layers.length ? { sides: sidesOf(field), layer } : null;
   const progress = cc && phase === PHASE.COMBAT ? teammateProgress(pub, myId) : null;
   // the bond strip follows the player on screen (DESIGN §20.15, ui/watchBonds.js): a teammate's board / battle (前往查看,
   // an eliminated player's auto-observed field) → their bonds; a 联防 / 最终攻势 field → the player on the ‹ › half (全景:
@@ -2007,6 +2010,12 @@ function MatchScreen() {
   const showWatchedBoard = watchingOther && !combat;
   const watchedName = watchingOther ? (watchedP?.name || players.find((p) => watching === p.fieldId)?.name || t('队友')) : null;
   const stripBonds = strip.bonds;
+  // Keep the panel's dragged position across scouts. The local battle clock and HUD snapshots need no journal work.
+  const journalBot = strip.self ? null : players.find((p) => p.isBot && p.playerId === strip.ownerId);
+  const journalView = journalBot ? pub : null;
+  const journalPanel = useMemo(() => html`<${AiJournalPanel} bot=${journalBot} bots=${journalView?.players} journal=${journalView?.botOps}
+    onSelect=${watchPlayer} clockStyle=${cdFootStyle} phase=${journalView?.phase} />`, [journalBot, journalView, watchPlayer, cdFoot, lang]);
+  const journalControls = useMemo(() => html`<${JournalControls} />`, [lang]);
   // a popup opened from the strip or from 本局信息 closes when the strip changes hands (another teammate scouted /
   // a ‹ › half / back to the own bonds); one opened from a card's chip keeps its unit owner
   const stripOwnerRef = useRef(strip.ownerId);
@@ -2128,13 +2137,12 @@ function MatchScreen() {
     bonds: data.list('bonds'), chess: (id) => data.lookup('chess', id), mode: getMode(pub?.modeId),
   }) : null;
 
-  return html`<div class=${cx('screen', 'gm', `gm--${mode}`, regView && 'gm--reg', isBossPhase(phase) && 'is-boss', drag && 'is-dragging', barCollapsed && 'is-collapsed', deployPartial && 'is-deploy-partial', (sp || hasPersonalChoice || offerBlocksPrep(pub?.offers)) && 'has-sp', sp && 'has-spdraft', pen && 'is-pen', readyWhy && 'has-readywhy')}
+  return html`<div class=${cx('screen', 'gm', `gm--${mode}`, regView && 'gm--reg', isBossPhase(phase) && 'is-boss', drag && 'is-dragging', barCollapsed && 'is-collapsed', deployPartial && 'is-deploy-partial', (sp || hasPersonalChoice || offerBlocksPrep(pub?.offers)) && 'has-sp', sp && 'has-spdraft', pen && 'is-pen', readyWhy && 'has-readywhy', resolved && dSide === 'left' && 'has-left-detail')}
       data-camera=${pen ? 'pen' : camKind}>
     <div class="gm__field" ref=${hostRef} onContextMenu=${(e) => e.preventDefault()}></div>
     ${viewKind === 'loading' ? html`<div class="gm__loading"><${Spinner} label="LOADING FIELD" /></div>` : null}
     <div class="gm__vignette" aria-hidden="true"></div>
-    <${AiJournalPanel} bot=${pub?.players?.find(p => p?.isBot && p.playerId === strip.ownerId)} bots=${pub?.players} journal=${pub?.botOps}
-      onSelect=${watchPlayer} clockStyle=${cdFootStyle} />
+    ${journalPanel}
     ${tempNotice ? html`<${TempRowNotice} equipHand=${equipHand} view=${view} count=${temp.count} items=${temp.items} label=${!drag && !facing}
       ready=${phase === PHASE.PREP && !!priv?.ready} />` : null}
     ${showPrep && view && viewKind !== 'loading' && priv && !pen ? html`<${StandInTags} view=${view} priv=${priv} getChess=${gd.chess} backups=${gd.backups} diyData=${{ chess: data.get('chess'), backups: data.get('backups') }} />` : null}
@@ -2175,7 +2183,7 @@ function MatchScreen() {
           const id = flyOpChessId(u);
           if (id) setDetail({ kind: 'chess', id, foreign: p?.playerId !== myId, owner: p?.playerId ?? null, tap: ++cardTap.current });
         }}
-        observe=${cc ? { canObserve: (p) => observeTarget(p, pub, myId, { observing: watchingOther, ownDone: localDone, liveWatch: playerSettings.watchDuringBattle === true }), observing: watchingOther, direct: spectator, onBack: backHome } : null}
+        observe=${cc ? { canObserve: (p) => observeTarget(p, pub, myId, { observing: watchingOther, ownDone: localDone, liveWatch: playerSettings.watchDuringBattle === true }), observing: watchingOther, direct: spectator, sharedCamera, onBack: backHome } : null}
         badges=${teamBadges} />
 
       <div class="gm__effects"><${EffectsList} effects=${viewedEffects} command=${showPrep && priv?.command && !spectator ? html`<${BandCommand} command=${priv.command} priv=${priv} view=${view} editable=${editable} />` : null} /></div>
@@ -2243,7 +2251,7 @@ function MatchScreen() {
         <button type="button" class="gm__gear" aria-label=${t('设置')} title=${t('设置')} onClick=${() => setSettingsOpen(true)}><${GIcon} name="gear" /></button>
         <button type="button" class="gm__gear gm__guide" aria-label=${t('玩法说明')} title=${t('玩法说明')} onClick=${() => openGuide(0)}><${Icon} name="book" /></button>
         <${FullscreenButton} class="gm__gear gm__fs" />
-        <${JournalControls} />
+        ${journalControls}
       </div>
 
       ${drawer ? html`<${EnemyDrawer} tab=${drawer} onTab=${setDrawer} pub=${pub} priv=${priv} onClose=${() => setDrawer(null)}

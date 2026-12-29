@@ -17,7 +17,8 @@ export function checkpoint(m, boundary) {
       fields: Object.fromEntries(keys.map(k => [k, m[k]])),
       streams: streams.map(k => m[k].state()), battleKey: m.battleKey,
       pool: m.pool.entries, banned: m.pool.banned, debt: m.itemPool.debt,
-      seats: m.order.map(ps => Object.fromEntries(Object.entries(ps).filter(([k]) => !omit.has(k)))),
+      // rangeRec rebuilds this cache on demand. Keep it out of new saves but accept it in older ones.
+      seats: m.order.map(ps => Object.fromEntries(Object.entries(ps).filter(([k]) => !omit.has(k) && k !== '_botRangeRecs'))),
     };
     m.opts.saveRound({ round: m.round, boundary, startedAt: m.journal.startedAt, bytes: packState(state) });
   } catch (err) { m.log.warn?.('[checkpoint] ' + err.message); }

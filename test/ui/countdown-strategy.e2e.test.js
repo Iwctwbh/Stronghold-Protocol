@@ -148,16 +148,20 @@ describe('the countdown never covers the strategy controls (synthetic tall count
                 root.style.setProperty('--sp-slice-' + name, '6');
                 root.style.setProperty('--sp-slice-rem-' + name, '6px');
               }
-              return ['.gm__gear', '.effect', '[data-testid="journal-export"]'].map(selector => {
-                const el = document.querySelector(selector);
-                const frame = getComputedStyle(el, '::after');
-                const hit = getComputedStyle(el, '::before');
-                return { selector, centered: frame.transform === 'none' && frame.left === '0px' && frame.top === '0px'
+              // 0.4.2 uses ::before for both stock frames. Only Export adds a separate ::after.
+              const original = ['.gm__gear', '.effect'].map(selector =>
+                getComputedStyle(document.querySelector(selector), '::before').borderImageSource);
+              const el = document.querySelector('[data-testid="journal-export"]');
+              const frame = getComputedStyle(el, '::after');
+              const hit = getComputedStyle(el, '::before');
+              return { original, frame: frame.borderImageSource,
+                centered: frame.transform === 'none' && frame.left === '0px' && frame.top === '0px'
                   && Math.abs(parseFloat(frame.width) - el.clientWidth) < 1 && Math.abs(parseFloat(frame.height) - el.clientHeight) < 1,
                 touch: parseFloat(hit.width) >= 44 && parseFloat(hit.height) >= 44 && frame.pointerEvents === 'none' };
-              });
             });
-            for (const f of frames) assert.ok(f.centered && f.touch, JSON.stringify(f));
+            assert.match(frames.frame, /linear-gradient/);
+            assert.deepEqual(frames.original, [frames.frame, frames.frame]);
+            assert.ok(frames.centered && frames.touch, JSON.stringify(frames));
           }
           assert.deepEqual(problems, []);
         } finally {

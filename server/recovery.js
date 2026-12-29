@@ -82,7 +82,14 @@ function portableSave(backup, ticket) {
       || !/^[a-zA-Z0-9_-]{1,64}$/.test(playerId) || playerId !== row.playerId) throw Error('seat');
     return { seat, isBot, playerId, name };
   });
-  if (seat === -1 ? save.seats.some(s => !s.isBot) : !save.seats.some(s => !s.isBot && s.seat === seat)) throw Error('claim');
+  if (seat === -1) {
+    // When the last player leaves a recovery lobby, the spectator host gets the only
+    // receipt. The roster keeps the human reservations while bots play those seats.
+    if (save.seats.some((s, i) => !s.isBot || state.seats[i].privateSeat === true)) {
+      const allBots = state.seats.every((row, i) => row.isBot === true && row.privateSeat === !save.seats[i].isBot);
+      if (save.mode !== 'coop' || Object.keys(save.claims).length !== 1 || !allBots) throw Error('claim');
+    }
+  } else if (!save.seats.some(s => !s.isBot && s.seat === seat)) throw Error('claim');
   save.test = false;
   save.portable = true;
   return { save, seat };

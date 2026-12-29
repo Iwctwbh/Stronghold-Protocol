@@ -34,6 +34,14 @@ node tools/replay-operation-log.mjs operations.json 1 n:ai_0 replay.html
 
 ## 维护入口
 
+部署沿用原版 0.4.2 的依赖与素材安装流程。`npm ci` 会生成 `public/vendor/`，跳过安装脚本时需另跑 `npm run vendor`。迁移时一并保留同版的 `public/assets/`、`public/fonts/` 和对应本地索引，避免字体或图像缺失。
+
+Docker 镜像为运行账号 `node` 预留了 `/app/logs`，用于操作归档和续玩存档。需要在容器重建后保留记录时，可挂载持久卷 `-v stronghold-logs:/app/logs`。绑定宿主目录时，请确认容器内的 `node` 用户有写入权限。
+
+普通游玩界面以[上游 v0.4.2](https://github.com/sganggs/Stronghold-Protocol/tree/41776f6cc7b644a809ea5133502fdd92b9baf5cc)为准。沿用原版的地图、镜头、主题、图标、商店和准备控件。扩展样式集中在 `public/css/client-ai.css`，由正式页面和调试页面在原有屏幕样式之后载入。导出键不参与原版商店、底栏和镜头的宽度测量。只有观察 AI 时才为操作日志留出空间。超出原版位数的倒计时只调整数字显示，沿用原有钟面。
+
+回归时用同一份素材、相同主题和视口对比原版。先核对普通玩家的简报预览、进场、侦察与返回，再验证纯 AI 房主准备、切换联防半场、拖动日志和结算导出。相关 Chrome 用例在 `test/hud-parity-042.test.js`、`test/map-scene-parity.test.js`、`test/ui-room-parity.test.js` 和 `test/ui/ai-hud.e2e.test.js`。
+
 | 工作 | 文件 |
 | --- | --- |
 | 新建或更新策略 | 复制示例目录的结构，编写独立的 `bot.js` 和 `bot.json` |
@@ -41,12 +49,16 @@ node tools/replay-operation-log.mjs operations.json 1 n:ai_0 replay.html
 | 调整观察接口、允许动作或委托流程 | `server/match/browserDriver.js`、`server/roomAi.js`、`shared/roomAi.js`、`shared/protocol.js` |
 | 调整观战与开战门 | `server/lobby.js`、`server/match/match/prep.js`、`server/match/match/watch.js` |
 | 调整日志与归档 | `server/match/matchJournal.js`、`server/journalSink.js`、`public/js/ui/operationJournal.js` |
+| 调整导入和席位选择界面 | `public/js/ui/roomAiPanel.js`、`public/js/screens/room.js`、`public/css/client-ai.css` |
+| 维护本地存档和续玩 | `public/js/localArchive.js`、`public/js/screens/archive.js`、`server/recovery.js`、`server/match/checkpoint.js` |
 
 ## SimBench 交接
 
 外置策略 2.6.6 保存在 `C:\Git\Stronghold-Protocol-Test\SimBench-LTS-v2.6-Client\strategy`，参考提交 R931（`65ba177`）。策略按当前对局保留新棋子、存款道具和本席战报摘要，使用新接口还原已选悬赏，提交站位前检查玩家可见的部署限制。浏览器在同局内缓存本席已收到的战报，服务器只发送最近一次。包内回退与主路径使用同一套移动检查和服务端剩余决策预算。2.6.6 已完成 256 种子配对，R13 通过 46 局、R14 通过 15 局、进入 R15 1 局。
 
 ## 浏览器存档与续玩
+
+续玩房保留存档中的版本、难度和席位。缺席真人由内置 AI 临时占位，原玩家可以在开局前重新入座。纯观战房主用自己的私人存档重建房间后仍是观战者，恢复房间本身不会让房主取得其他玩家的席位。续玩结果不计入个人统计、等级或奖杯。
 
 从 **统计数据 → 本地存档** 查看最近 10 局。操作和已开始的战场随对局增量写入 IndexedDB，断开前已写入的部分可在刷新后查看。未结算的记录可能不完整。选择回合和战场后可播放、暂停、倍速或重放。回放用本地独立 Worker、当前部署的同版本规则和 3D 战场。旧文件缺战场数据时只能查看操作。共享首领血量按已收到的采样同步，缺失的采样无法补回。
 

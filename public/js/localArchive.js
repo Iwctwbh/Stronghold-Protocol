@@ -34,8 +34,42 @@ function remove(index, chunks, id) {
 }
 
 export const deleteArchive = id => access((index, chunks) => remove(index, chunks, id), 'readwrite');
-export const listArchives = async () => (await access(index => index.getAll())).sort((a, b) => b.time - a.time);
+export async function listArchives() {
+  const rows = await access(index => index.getAll());
+  for (const row of rows) delete row.receiptKeys;
+  return rows.sort((a, b) => b.time - a.time);
+}
 export const loadArchive = async id => mergeArchive(await access((_, chunks) => chunks.index('match').getAll(id)));
+
+// Receipt fields are JSON values. Compare the backup body directly to avoid serializing it twice.
+function sameReceipt(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && sameReceipt(a[k], b[k]));
+}
+
+// A reconnect resends the seat's entire receipt history. Keep only numeric chunk keys in the
+// index and compare with the latest receipt at this boundary, in the same write transaction.
+// A replacement (even A → B → A) must still append in order. Older rows may have no keys.
+function saveReceipt(chunks, row, receipt, commit) {
+  const slot = receipt.round + ':' + receipt.boundary;
+  const previous = row.receiptKeys?.[slot];
+  function append() {
+    const add = chunks.add({ id: row.id, receipt });
+    add.onsuccess = () => {
+      (row.receiptKeys ??= {})[slot] = add.result;
+      commit();
+    };
+  }
+  if (!Number.isSafeInteger(previous)) return append();
+  const read = chunks.get(previous);
+  read.onsuccess = () => {
+    const prior = read.result;
+    if (prior?.id === row.id && sameReceipt(prior.receipt, receipt)) return;
+    append();
+  };
+}
 
 export function attachArchive(net, warn) {
   let id, warned = false;
@@ -60,21 +94,28 @@ export function attachArchive(net, warn) {
         const prev = req.result;
         const log = part.log;
         if (!prev && !log && !part.receipt) return;
-        const row = log ? { id: key, time: Date.parse(log.startedAt), code: log.roomCode, version: log.version,
-          partial: !!log.partial, round: log.rounds.at(-1)?.round, seats: log.seats, restored: log.restored } : prev;
-        if (part.receipt && (!row || row.recoveryOnly)) {
+        let row = log ? { id: key, time: Date.parse(log.startedAt), code: log.roomCode, version: log.version,
+          partial: !!log.partial, round: log.rounds.at(-1)?.round, seats: log.seats, restored: log.restored,
+          receiptKeys: prev?.receiptKeys } : prev;
+        // An earlier replacement still gets saved below. The newest receipt may be a duplicate
+        // on reconnect, so it won't write the index again to advance the displayed round.
+        if (part.receipt && (!row || (row.recoveryOnly && part.receipt.round >= (row.round ?? 0)))) {
           const receipt = part.receipt;
-          index.put({ ...row, id: key, time: Date.parse(receipt.startedAt) || row?.time || Date.now(), code: receipt.code,
-            version: receipt.version, partial: true, round: receipt.round, seats: [], recoveryOnly: true });
+          row = { ...row, id: key, time: Date.parse(receipt.startedAt) || row?.time || Date.now(), code: receipt.code,
+            version: receipt.version, partial: true, round: receipt.round, seats: [], recoveryOnly: true };
         }
         if (part.reason && row?.partial) row.reason = part.reason;
-        if (!part.receipt || log || (row && !row.recoveryOnly)) index.put(row);
+        function commit() {
+          index.put(row);
+          if (prev) return;
+          const all = index.getAll();
+          all.onsuccess = () => {
+            for (const old of all.result.sort((a, b) => b.time - a.time).slice(10)) remove(index, chunks, old.id);
+          };
+        }
+        if (part.receipt) return saveReceipt(chunks, row, part.receipt, commit);
         chunks.add({ id: key, ...part });
-        if (prev) return;
-        const all = index.getAll();
-        all.onsuccess = () => {
-          for (const old of all.result.sort((a, b) => b.time - a.time).slice(10)) remove(index, chunks, old.id);
-        };
+        commit();
       };
     }, 'readwrite').catch(() => { if (!warned) warn(); warned = true; });
   }

@@ -496,6 +496,15 @@ export class Room {
   /** Lowest free seat index, or -1. */
   freeSeat() { return this.seats.indexOf(null); }
 
+  // A recovered player's temporary bot is a real occupied seat, not an ordinary AI slot.
+  recoveryPlaceholders() {
+    return this.recovery?.seats.filter(s => !s.isBot && this.seats[s.seat]?.isBot) ?? [];
+  }
+
+  recoveryByCode() {
+    return !!this.recovery?.portable && this.mode === 'coop';
+  }
+
   fourBots() { return this.mode === 'coop' && this.seats.every(seat => seat?.isBot); }
 
   onlyBots() { return this.mode === 'coop' && this.seats.some(seat => seat?.isBot) && this.seats.every(seat => !seat || seat.isBot); }
@@ -510,6 +519,7 @@ export class Room {
    * @param {number} [now] the lobby's clock (an open version vote's remainingMs)
    */
   toState(now = Date.now()) {
+    const reserved = this.recovery ? this.recoveryPlaceholders() : null;
     return {
       t: 'room.state',
       ...(this.aiTakeoverEnabled ? { aiTakeoverEnabled: true, aiTakeoverVotes: this.aiTakeoverVotes || [] } : {}),
@@ -519,10 +529,11 @@ export class Room {
       difficulty: this.difficulty,
       aiPicksLast: this.aiPicksLast,
       inMatch: !!this.match,
-      ...(this.recovery && { recoveryRound: this.recovery.round }),
+      ...(this.recovery && { recoveryRound: this.recovery.round, recoveryCanJoin: !this.match && this.recoveryByCode() && reserved.length > 0 }),
       ...(this.mode === 'coop' && { ai: roomAiView(this) }),
       seats: this.seats.map((s) => (s
         ? { seat: s.seat, playerId: s.playerId, name: s.name, isBot: s.isBot, ready: s.ready, connected: s.connected && !s.left,
+          ...(reserved?.some(original => original.seat === s.seat) && { recoveryPlaceholder: true }),
           // a room with gameplay plugins (header "Gameplay plugins"): has this player's page loaded and checked its content?
           ...(this.needsContent && !s.isBot ? { content: s.content || 'loading' } : {}),
           // 名片干员 (room.card): only a human seat with a card carries the key
@@ -1169,8 +1180,7 @@ export class Lobby {
     // idempotent for members; a spectator of this room goes on below: it may take a free player seat (header)
     if (cur === room && !room.spectatorOf(session.playerId)) { this.sendState(room, session); return OK; }
     // Internal recovery rooms allow a teammate with just the room code to replace a human placeholder.
-    const waiting = room.recovery?.portable && room.mode === 'coop'
-      ? room.recovery.seats.filter(s => !s.isBot && room.seats[s.seat]?.isBot) : [];
+    const waiting = room.recoveryByCode() ? room.recoveryPlaceholders() : [];
     const returning = waiting.find(s => s.name === session.name) ?? waiting[0];
     if (room.recovery && !returning) return this.spectate(session, { code: norm, testAck });
     if (cur !== room && room.fourBots()) return this.spectate(session, { code: norm, testAck });

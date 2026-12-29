@@ -77,7 +77,7 @@ export function RegulationBriefing({ pub, gd, room, solo, info, players, me, rea
         </div>
       </aside>
     </div>
-    <${SetupReroll} pub=${pub} leading=${html`<${JournalControls} location="setup" />`} />
+    <${SetupReroll} pub=${pub}><${JournalControls} location="setup" /><//>
     <${ExitModal} open=${exit} onClose=${() => setExit(false)} solo=${solo} />
     <${MatchBondDialog} dimUnowned=${false} bondId=${bondId} onClose=${() => setBondId(null)} priv=${priv} banned=${info.banned} off=${info.sets.off.has(bondId)} coreAbsent=${regulationCoreAbsent(info, bondId)} />
   </div>`;

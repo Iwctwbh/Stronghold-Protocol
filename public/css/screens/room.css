@@ -453,8 +453,6 @@
   font-size: calc(.15 * var(--t));
   color: var(--text-lo);
 }
-.specbar__tools { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: .14rem; min-width: 0; }
-.specbar__tools > .btn, .rs-bot-import .btn { white-space: nowrap; }
 .specbar--compact { flex-wrap: nowrap; }
 .specbar--compact .specpill { flex: none; }
 .specbar__label { display: flex; align-items: baseline; gap: .06rem; font-weight: 700; color: var(--text-md); }
@@ -782,8 +780,6 @@
      so the bar wraps no second line for it. [ASSUMED] */
   .specbar--empty, .specbar [data-testid="room-spectate"] { display: none; }
   .rseat__spectate { display: inline-flex; }
-  .specbar--ai { padding-inline: 4px; }
-  .specbar--ai .specbar__tools { gap: 6px; }
   .rseat__plus { width: 26px; height: 26px; }
   .rseat__plus::before { width: 5px; }
   .rseat__plus::after { height: 5px; }
@@ -927,25 +923,3 @@
 .rs[data-season="act3autochess"] .proto-start { color: #1a0d0a; background: linear-gradient(180deg, #efe6cc, #cdbf9d); box-shadow: 0 0 0 1px rgba(232, 223, 196, .5), 0 .06rem .2rem rgba(0, 0, 0, .55); }
 .rs[data-season="act3autochess"] .proto-start__deco { background: repeating-linear-gradient(135deg, rgba(226, 65, 44, .75) 0 5px, transparent 5px 11px), linear-gradient(90deg, rgba(143, 33, 23, .15), rgba(143, 33, 23, .45)); }
 .rs[data-season="act3autochess"] .rs-go.is-ready { background: linear-gradient(180deg, #ff8a6d, #e2412c); }
-
-.rseat-ai { font-size: calc(.16 * var(--t)); min-width: 0; margin: 0 .06rem .08rem; }
-.rseat-ai label { display: flex; align-items: center; gap: .08rem; }
-.rseat-ai label span { flex: none; }
-.rseat-ai select { min-width: 0; flex: 1; padding: .04rem; background: var(--bg-1); color: var(--text-hi); border: 1px solid var(--line-3); text-overflow: ellipsis; }
-.rseat-ai small { display: block; }
-.rs-bot-import { position: relative; display: flex; justify-content: center; align-items: center; gap: .10rem; min-width: 0; }
-.rs-bot-import .btn { flex: none; }
-.rs-top__left .rs-bot-import .btn { min-width: 36px; min-height: 20px; height: 20px; padding: 0 4px; font-size: min(calc(.22 * var(--t)), calc(12px + var(--t-step) / 2)); }
-.rs-bot-import [role="status"] { max-width: min(24vw, 3.2rem); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.rs-bot-import [role="status"]:empty { display: none; }
-@media (max-height: 520px) and (max-width: 700px) {
-  /* Leave room for the selector even with a second line of plugin tags above the cards. */
-  .rseat.is-bot .rseat__top > span { padding-inline: 3px; font-size: min(calc(.26 * var(--t)), calc(11px + var(--t-step) / 2)); }
-  .rseat.is-offline .rseat__said:lang(en) { font-size: min(calc(.28 * var(--t)), calc(13px + var(--t-step) / 2)); }
-}
-@media (max-height: 520px), (max-width: 1000px) {
-  .rseat-ai { margin: 0; }
-  .rseat-ai label span { display: none; }
-  .rseat.is-bot .rseat__art > .avatar .avatar__tag { display: none; }
-  .rseat-ai select { padding: 1px; font-size: min(calc(.18 * var(--t)), calc(13px + var(--t-step) / 2)); }
-}

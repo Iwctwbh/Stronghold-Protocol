@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { html, Icon } from './components.js';
 import { t, N_ } from '../../../shared/i18n.js';
 import { data } from '../data.js';
@@ -45,11 +45,15 @@ export function JournalControls({ log = null, location = 'corner' }) {
     finally { setBusy(false); }
   }
   const compact = location === 'corner' || location === 'setup';
+  // The board camera measures .gm__gear as part of the native toolbar (fieldHost.js).
+  const buttonClass = location === 'corner' ? 'gm-journal-control__icon tapx' : compact ? 'gm__gear' : 'gm-journal-control__action';
   const label = t('导出操作日志');
   return html`<div class=${'gm-journal-control gm-journal-control--' + location}>
-    <button type="button" data-testid="journal-export" class=${compact ? 'gm__gear' : 'gm-journal-control__action'} disabled=${busy}
+    <button type="button" data-testid="journal-export" class=${buttonClass} disabled=${busy}
       aria-label=${label} title=${label} onClick=${() => log ? downloadJournal(log) : exportLog()}>
-      <${Icon} name="download" />${compact ? null : label}
+      <svg class="icon" viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" focusable="false">
+        <path d="M11 3h2v9l3.5-3.5 1.4 1.4-5.9 5.9-5.9-5.9 1.4-1.4L11 12V3zM4 16h2v3h12v-3h2v5H4v-5z" />
+      </svg>${compact ? null : html`<span>${label}</span>`}
     </button>
     ${error ? html`<small role="status">${t('操作失败')}</small>` : null}
   </div>`;
@@ -108,27 +112,75 @@ function commandTargetLabel(target) {
   return entryName(target) || t('干员') + ' #' + target.uid;
 }
 
-export function AiJournalPanel({ bot, bots = null, journal, onSelect = null, clockStyle = null }) {
+// Measure the actual HUD, including themed counters and the return-to-battle switch.
+// Neither the board camera nor the normal player's layout depend on the journal.
+function useJournalGutter(visible, phase) {
+  const panel = useRef(null);
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!visible || !el) return undefined;
+    const game = el.closest('.gm');
+    const controls = game.querySelectorAll('.gm__effects, .dpbox, .chud__bottom, .gm__watching');
+    const place = () => {
+      let right = 0;
+      let bottom = 0;
+      for (const control of controls) {
+        const box = control.getBoundingClientRect();
+        if (!box.width || !box.height) continue;
+        if (control.matches('.chud__bottom, .gm__watching')) bottom = Math.max(bottom, Math.ceil(innerHeight - box.top) + 5);
+        else right = Math.max(right, Math.ceil(innerWidth - box.left) + 6);
+      }
+      el.style.setProperty('--journal-right', right + 'px');
+      el.style.setProperty('--journal-clearance', bottom + 'px');
+    };
+    // The open team panel observes the journal itself. Defer changes to the next
+    // frame so a resize of the HUD cannot resize a sibling in the same observer pass.
+    let frame = null;
+    const observer = new ResizeObserver(() => {
+      if (frame == null) frame = requestAnimationFrame(() => { frame = null; place(); });
+    });
+    for (const control of controls) observer.observe(control, { box: 'border-box' });
+    observer.observe(game);
+    place();
+    return () => {
+      observer.disconnect();
+      if (frame != null) cancelAnimationFrame(frame);
+    };
+  }, [visible, phase]);
+  return panel;
+}
+
+export function AiJournalPanel({ bot, bots = null, journal, onSelect = null, clockStyle = null, phase = null }) {
   const [selected, setRound] = useState(null);
   const [position, setPosition] = useState(null);
+  const [folded, setFolded] = useState(false);
   const drag = useRef(null);
   const resize = useRef(null);
   const id = bot?.playerId;
   const options = journalBotOptions(bots);
   useEffect(() => setRound(null), [id]);
-  // A desktop drag can leave the whole header (and resize grip) outside a phone viewport.
+  // Re-dock in either direction when the phone layout changes. Its saved coordinates
+  // could otherwise put the header under the full-size desktop bonds.
   useEffect(() => {
-    const fit = () => setPosition(p => p && p.left + (p.width ?? 300) <= innerWidth
-      && p.top + (p.height ?? 192) <= innerHeight ? p : null);
+    if (!id) return undefined;
+    let compact = innerHeight <= 500;
+    const fit = () => {
+      const changed = compact !== (innerHeight <= 500);
+      compact = innerHeight <= 500;
+      setPosition(p => !changed && p && p.left + (p.width ?? 300) <= innerWidth
+        && p.top + (p.height ?? 192) <= innerHeight ? p : null);
+    };
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
-  }, []);
+  }, [id]);
   const all = [...(journal?.history ?? []), ...(journal ? [{ round: journal.round, events: journal.events }] : [])];
   const index = Math.max(0, selected === null ? all.length - 1 : all.findIndex(x => x.round === selected));
   const page = all[index];
-  const entries = page?.events?.filter(e => e.playerId === id) ?? [];
+  const entries = folded ? [] : page?.events?.filter(e => e.playerId === id) ?? [];
+  const panel = useJournalGutter(!!(bot && journal && page), phase);
   if (!bot || !journal || !page) return null;
   const strategy = bot.clientStrategy ? botLabel(bot.clientStrategy) : bot.botStrategy;
+  const floor = () => innerHeight - (parseFloat(panel.current?.style.getPropertyValue('--journal-clearance')) || 0);
   function start(e) {
     if (e.button !== 0) return;
     const r = e.currentTarget.parentElement.getBoundingClientRect();
@@ -139,15 +191,15 @@ export function AiJournalPanel({ bot, bots = null, journal, onSelect = null, clo
     const active = drag.current;
     if (active?.id !== e.pointerId) return;
     const left = Math.min(Math.max(0, innerWidth - active.width), Math.max(0, e.clientX - active.x));
-    const top = Math.min(Math.max(0, innerHeight - active.height), Math.max(0, e.clientY - active.y));
+    const top = Math.min(Math.max(0, floor() - active.height), Math.max(0, e.clientY - active.y));
     setPosition(previous => ({ ...previous, left, top, right: 'auto' }));
   }
   function resizeTo(bounds, dx, dy) {
     const right = Math.min(innerWidth, Math.max(0, bounds.right));
     const top = Math.min(Math.max(0, innerHeight - 1), Math.max(0, bounds.top));
-    const roomHeight = innerHeight - top;
+    const roomHeight = Math.max(0, floor() - top);
     const width = Math.min(right, Math.max(235, bounds.width + dx));
-    const height = Math.min(roomHeight, Math.max(192, bounds.height + dy));
+    const height = Math.min(roomHeight, Math.max(innerHeight <= 500 ? 164 : 192, bounds.height + dy));
     setPosition({ left: right - width, top, right: 'auto', width, height });
   }
   function startResize(e) {
@@ -175,10 +227,17 @@ export function AiJournalPanel({ bot, bots = null, journal, onSelect = null, clo
     setRound(null);
     onSelect?.(next);
   }
-  // A manually moved or resized journal can use the whole viewport.
-  const style = position ? { ...position, '--journal-top': position.top + 'px', '--journal-bottom': '0px' } : clockStyle;
-  return html`<aside class=${position?.height ? 'gm-ai-journal is-resized' : 'gm-ai-journal'} style=${style}>
-    <header onPointerDown=${start} onPointerMove=${move} onLostPointerCapture=${() => { drag.current = null; }}>${t('AI 操作日志')}
+  const style = position && !folded ? { ...position, '--journal-top': position.top + 'px' } : clockStyle;
+  const label = t('AI 操作日志');
+  const toggle = folded ? t('展开') : t('收起');
+  const panelClass = folded ? 'gm-ai-journal is-folded' : position?.height ? 'gm-ai-journal is-resized' : 'gm-ai-journal';
+  return html`<aside ref=${panel} class=${panelClass} style=${style} aria-label=${label}>
+    <button type="button" class="gm-journal-fold" aria-label=${label + ' · ' + toggle} title=${toggle}
+      aria-expanded=${!folded} onClick=${() => setFolded(v => !v)}>
+      ${folded ? label : null}<${Icon} name=${folded ? 'chevronLeft' : 'chevronRight'} />
+    </button>
+    <header onPointerDown=${start} onPointerMove=${move} onLostPointerCapture=${() => { drag.current = null; }}>
+      <span class="gm-journal-title">${label}</span>
       ${options.length > 1 ? html`<select aria-label=${t('选择观战 AI')} value=${id} onPointerDown=${(e) => e.stopPropagation()} onChange=${choose}>
         ${options.map((p) => html`<option key=${p.playerId} value=${p.playerId}>${p.name || t('AI 队友')}</option>`)}
       </select>` : html`<strong>${bot.name}</strong>`}

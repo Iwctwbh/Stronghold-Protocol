@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from '../../vendor/hooks.module.js';
+import { useState, useEffect, useLayoutEffect, useRef } from '../../vendor/hooks.module.js';
 import { t } from '../../../shared/i18n.js';
 import { DEFAULT_VERSION, versionById } from '../../../shared/versions.js';
 import { html } from '../ui/components.js';
@@ -156,8 +156,16 @@ function Reader({ entry, back, close }) {
 export function Archives({ close }) {
   const [rows, set] = useState([]);
   const [entry, select] = useState(null);
-  const refresh = () => listArchives().then(set).catch(() => toast(t('本地存档读取失败'), 'error'));
-  useEffect(() => { refresh(); return () => store.set({ replayVersion: null }); }, []);
+  const active = useRef(true);
+  const generation = useRef(0);
+  const refresh = () => listArchives().then(rows => {
+    if (active.current) set(rows);
+  }).catch(() => { if (active.current) toast(t('本地存档读取失败'), 'error'); });
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; store.set({ replayVersion: null }); };
+  }, []);
+  useEffect(() => { refresh(); }, []);
   function show(value) {
     const log = value.log;
     if (!log?.rounds?.length || !Array.isArray(log.rounds) || !log.rounds.every(r => Array.isArray(r?.events) && r.events.every(e => typeof e?.kind === 'string' && (e.id == null || typeof e.id === 'string' || typeof e.id === 'number')))
@@ -170,7 +178,14 @@ export function Archives({ close }) {
     select(value);
   }
   async function read(action) {
-    try { show(await action()); } catch { toast(t('本地存档读取失败'), 'error'); }
+    // A file or IndexedDB read may finish after the viewer closed or a later selection opened.
+    const request = ++generation.current;
+    try {
+      const value = await action();
+      if (active.current && request === generation.current) show(value);
+    } catch {
+      if (active.current && request === generation.current) toast(t('本地存档读取失败'), 'error');
+    }
   }
   if (entry) return html`<${Reader} entry=${entry} close=${close} back=${() => { select(null); store.set({ replayVersion: null }); }} />`;
   return html`<section class="archive">

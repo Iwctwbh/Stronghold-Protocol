@@ -49,7 +49,6 @@ export const ICONS = {
   exit: { d: 'M20 3H10v2h8v14h-8v2h10zM8.4 7.4 7 6l-6 6 6 6 1.4-1.4L4.8 13H15v-2H4.8z' },
   crown: { d: 'M3 7l4.6 4.2L12 4l4.4 7.2L21 7l-1.8 10H4.8zM5 19h14v2H5z' },
   robot: { d: 'M11 2h2v3h4a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3h4zM8.5 9.5a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5zm7 0a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5zM9 15v1.6h6V15zM1 10h2v5H1zm20 0h2v5h-2z', eo: true },
-  download: { d: 'M11 3h2v9l3.5-3.5 1.4 1.4-5.9 5.9-5.9-5.9 1.4-1.4L11 12V3zM4 16h2v3h12v-3h2v5H4v-5z' },
   copy: { d: 'M8 3h11v13h-2V5H8zM5 7h10v14H5zm2 2v10h6V9z', eo: true },
   link: { d: 'M9 7H6.5a5 5 0 0 0 0 10H9v-2H6.5a3 3 0 0 1 0-6H9zm6 0h2.5a5 5 0 0 1 0 10H15v-2h2.5a3 3 0 0 0 0-6H15zM8 11h8v2H8z' },
   plus: { d: 'M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z' },
@@ -243,15 +242,6 @@ export function bondFrame({ active = false, disabled = false, members = 0, minCo
   return { key: `bondBoardIcon/${key}`, lit, progress, filled, full: lit || (progress && filled === n) };
 }
 
-// Some local packs have tight crops of the lit arcs. Their original 55px square starts at the top left
-// of the ring, centred inside a 77px (full) or 65px (progress) frame. Keep the disc and its anchors unchanged.
-export function bondRingCrop(width, height, full) {
-  if (!((width === 55 && height === 55) || (width === 51 && height === 55)
-      || (width === 27 && [27, 40, 55].includes(height)))) return null;
-  const canvas = full ? 77 : 65;
-  return { width: width / canvas, height: height / canvas, offset: (canvas - 55) / (2 * canvas) };
-}
-
 /**
  * Bond disc: round glyph disc in the official ring (full once active, member progress before it: bondFrame), stack
  * count and name.
@@ -277,14 +267,8 @@ export function BondDisc({
   const imgOk = !!icon && badSrc !== icon;
   const { key, lit, progress, filled, full } = bondFrame({ active, disabled, members, minCount, phased, split });
   const [badFrame, setBadFrame] = useState(null);
-  const [crop, setCrop] = useState(null);
   const frameUrl = uiUrl(data.get('assets'), key);
   const frame = badFrame === frameUrl ? null : frameUrl;
-  const ring = crop && crop.frame === frame ? bondRingCrop(crop.width, crop.height, full) : null;
-  const ringStyle = ring ? {
-    '--bond-crop-size': `${100 * ring.width}% ${100 * ring.height}%`,
-    '--bond-crop-offset': `calc(var(--bond-frame-size) * ${ring.offset})`,
-  } : null;
   // one sprite draws the ring and, enlarged (bond.css .bond__core::before), the centre plate: 1_1's centre is lit
   const frameStyle = `--bond-frame: ${frame ? `url("${frame}")` : 'none'}; --bond-frame-size: calc(var(--disc) * ${full ? .815 / .52 : .688 / .52})`;
   const stack = layers ?? count;
@@ -293,11 +277,8 @@ export function BondDisc({
   return html`<${Tag} type=${onClick ? 'button' : undefined}
       class=${cx('bond', 'is-sprite', !frame && 'is-frame-missing', full && 'is-full', progress && !filled && 'is-empty-progress', `bond--${size}`, active && 'is-active', disabled && 'is-disabled', layersDisabled && 'is-frozen', onClick && 'is-clickable', cls)}
       style=${frameStyle} onClick=${onClick} title=${title || name} data-tier=${lit && tier > 0 ? tier : undefined}>
-    <span class="bond__disc" style=${ringStyle}>
-      ${frame ? html`<img src=${frame} alt="" hidden onLoad=${({ currentTarget: img }) => {
-        const { naturalWidth: width, naturalHeight: height } = img;
-        if (width <= 55 && height <= 55) setCrop({ frame, width, height });
-      }} onError=${() => setBadFrame(frame)} />` : null}
+    <span class="bond__disc">
+      ${frame ? html`<img src=${frame} alt="" hidden onError=${() => setBadFrame(frame)} />` : null}
       <span class="bond__core">
         ${imgOk
           ? html`<img class="bond__icon" src=${icon} alt="" draggable=${false} onError=${() => setBadSrc(icon)} />`

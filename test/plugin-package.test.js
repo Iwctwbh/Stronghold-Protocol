@@ -123,6 +123,9 @@ test('Docker copies real production dependencies and separate author resources w
   assert.match(docker, /SP_PLUGIN_RESOURCES=\/app\/plugin-resources/);
   assert.match(docker, /COPY --from=build \/app\/plugin-resources \.\/plugin-resources/);
   assert.match(docker, /chown node:node \/app\/plugins/);
+  // The same non-root process writes the match journal and recovery snapshots.
+  assert.match(docker, /mkdir -p [^\r\n]*\/app\/logs\b.*chown node:node [^\r\n]*\/app\/logs\b/);
+  assert.ok(docker.indexOf('chmod 700 /app/logs') >= 0 && docker.indexOf('chmod 700 /app/logs') < docker.indexOf('USER node'));
   for (const file of ['tools/plugin.mjs', 'test/helpers/battleHarness.js', 'schemas']) assert.ok(docker.includes(`COPY --from=build /app/${file} ./${file}`), file);
   for (const rule of ['node_modules', 'public/vendor', 'plugins/*', '!plugins/_template/', '!plugins/README.md', '!plugins/AGENTS.md',
     'test/*', '!test/helpers/', 'test/helpers/*', '!test/helpers/battleHarness.js', 'handoff', 'pv', '3，9，11回合情况', 'docs/research/*.md']) assert.ok(ignore.includes(rule), rule);

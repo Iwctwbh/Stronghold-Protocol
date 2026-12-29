@@ -322,7 +322,8 @@ h1, h2, h3, h4, p { margin: 0; }
 /* Overlays (ui/cover.js, §37.413): what a full-screen overlay covers is not drawn, and every endless animation under an
    overlay holds (removed, not paused: a paused animation keeps its GPU layer). A phone's or tablet's GPU tile memory then
    goes to what is on top — panels drawn over a lobby that kept all of its layers came up blank or flickering. */
-/* A running visibility transition outranks even !important and would keep a covered subtree drawn a little longer. */
+/* No transition in a covered subtree: a running visibility transition outranks even !important and would keep it drawn a
+   little longer, and every descendant inherits the change (each with a transition of its own under 减少动态效果). */
 [data-covered] { visibility: hidden !important; }
 [data-covered], [data-covered] *, [data-covered] *::before, [data-covered] *::after { transition: none !important; }
 [data-held], [data-held]::before, [data-held]::after { animation: none !important; }
@@ -421,8 +422,6 @@ h1, h2, h3, h4, p { margin: 0; }
   *, *::before, *::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
-    /* A nonzero duration starts transitions for the default transition-property: all, even on elements
-       that never asked for one. Measure the new HUD immediately on resize, including inherited font sizes. */
-    transition: none !important;
+    transition-duration: 1ms !important;
   }
 }

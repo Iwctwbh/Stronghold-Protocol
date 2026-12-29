@@ -90,10 +90,19 @@ test('scouting an AI on a phone leaves the entire return-to-board button uncover
     if (await page.$('.team__ob')) await host.click('.team__ob');
     await page.waitForSelector('.gm__watching button');
     await page.waitForSelector('.gm-ai-journal ol li');
-    for (const [width, height] of [[640, 360], [568, 320]]) {
+    for (const [width, height] of [[1280, 720], [640, 360], [568, 320]]) {
       await page.setViewport({ width, height });
       await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(w => innerWidth === w, {}, width);
+      // The team flyout stays open after 前往查看. Its last column used to be
+      // entirely under the journal, including the strategy magnifiers.
+      await page.waitForFunction(() => {
+        const buttons = [...document.querySelectorAll('.team.has-fly button.team__fly-band')];
+        return buttons.length === 3 && buttons.every(el => {
+          const r = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        });
+      }, { timeout: 6000 });
       const state = await page.evaluate(() => {
         const journal = document.querySelector('.gm-ai-journal').getBoundingClientRect();
         const bar = document.querySelector('.gm__watching').getBoundingClientRect();
@@ -107,6 +116,9 @@ test('scouting an AI on a phone leaves the entire return-to-board button uncover
       });
       assert.deepEqual(state, { overlap: false, readable: true }, width + 'px');
     }
+    await host.click('button.team__fly-band');
+    await page.waitForSelector('.team__fly-bandpop', { visible: true });
+    await host.click('.team__fly-bandpop__close');
     await host.click('.gm__watching button');
     await page.waitForFunction(() => !document.querySelector('.gm__watching, .gm-ai-journal'));
     assert.deepEqual(problemsOf([host]), []);
@@ -169,6 +181,18 @@ test('two strategy folders, four bots, switching seats, resizing the journal and
     await page.waitForFunction(() => document.querySelector('.gm-ai-journal')?.getBoundingClientRect().left < 1050);
     await drag('.gm-journal-resize', -60, 20);
     await page.waitForFunction(() => document.querySelector('.gm-ai-journal')?.getBoundingClientRect().width > 340);
+    const box = () => page.$eval('.gm-ai-journal', el => {
+      const r = el.getBoundingClientRect();
+      return [r.left, r.top, r.width, r.height];
+    });
+    const resized = await box();
+    await host.click('.gm-journal-fold');
+    await page.waitForSelector('.gm-journal-fold[aria-expanded="false"]');
+    assert.ok((await box())[3] < 60);
+    await host.click('.gm-journal-fold');
+    await page.waitForSelector('.gm-journal-fold[aria-expanded="true"]');
+    assert.deepEqual(await box(), resized);
+    assert.equal(await page.$eval(select, el => el.value), next);
     await page.setViewport({ width: 640, height: 360 });
     await page.waitForFunction(() => {
       const r = document.querySelector('.gm-ai-journal')?.getBoundingClientRect();

@@ -248,7 +248,6 @@ export class MatchPlatform {
    */
   _resync(ps) {
     const playerId = ps.playerId;
-    this.journal.archive(playerId);
     this.sendTo(playerId, this.publicView());
     if (!this.ended) {
       if (!ps.spectator) {
@@ -265,6 +264,8 @@ export class MatchPlatform {
     } else if (this.lastResultMsg) {
       this.sendTo(playerId, { ...this.lastResultMsg, playerId });
     }
+    // The lobby queues all of this seat's recovery receipts with the archive. Send the live field first.
+    this.journal.archive(playerId);
   }
 
   onLeave(playerId) {

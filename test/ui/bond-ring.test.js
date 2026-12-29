@@ -25,20 +25,7 @@ globalThis.fetch = async (url) => {
   }
 };
 
-const { bondFrame, bondRingCrop } = await import('../../public/js/ui/components.js');
-
-test('only cropped rings need their original border spacing and partial arcs must keep their aspect ratio', () => {
-  for (const [w, h] of [[77, 77], [65, 65], [65, 64], [0, 0], [32, 32]]) {
-    assert.equal(bondRingCrop(w, h, true), null);
-  }
-  for (const [w, h, full] of [[55, 55, true], [55, 55, false], [51, 55, false], [27, 55, false], [27, 40, false], [27, 27, false]]) {
-    const frame = full ? 77 : 65;
-    const { width, height, offset } = bondRingCrop(w, h, full);
-    assert.ok(Math.abs(width * frame - w) < 1e-6);
-    assert.ok(Math.abs(height * frame - h) < 1e-6);
-    assert.ok(Math.abs(offset * frame - (full ? 11 : 5)) < 1e-6);
-  }
-});
+const { bondFrame } = await import('../../public/js/ui/components.js');
 const { BondStrip, BondPopup } = await import('../../public/js/ui/bondStrip.js');
 const { data } = await import('../../public/js/data.js');
 await data.loadAll('bonds', 'chess', 'assets', 'config');

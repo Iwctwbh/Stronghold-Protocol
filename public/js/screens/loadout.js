@@ -46,7 +46,7 @@
 // slots in tiers 5 and 6, charChessDiySlotIdList), and the 转场 timings.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
-import { html, Icon, MicroLabel, Button, TierChip, TextField, Countdown, Spinner, confirmDialog, hasDeadline, Modal, Fragment } from '../ui/components.js';
+import { html, Icon, MicroLabel, Button, TierChip, TextField, Countdown, Spinner, confirmDialog, hasDeadline, secondsLeft, Modal, Fragment } from '../ui/components.js';
 import { ComboBox } from '../ui/comboBox.js';
 import { OperatorImage, Img, UnitThumb, PromotionIcon } from '../ui/gameComponents.js';
 import { profGlyphUrl, subProfIconUrl, bondIconUrl, uiUrl } from '../ui/assetUrls.js';
@@ -1054,6 +1054,8 @@ function LoadoutScreen({ st }) {
     : t('局外设置，下一局生效 · 联机时只进入你自己的商店');
 
   const deck = view === 'deck';
+  // Countdown switches from seconds to minutes:seconds at 1000 seconds. A long display needs a tighter list header.
+  const longDeadline = !deck && tab === 'loadout' && inMatch && (secondsLeft(infoDeadline) ?? 0) >= 1000;
   const lockedText = t('本局的调配已锁定（确认本局信息后无法修改），修改将在下一局生效');
   // the card view says a locked loadout once: the chip after 干员持有 / 自选编队 at the top left, which every width and
   // 快速配置 keep on screen — not again in a note, the sync chip or the drawer's detail (§35.18's leftover: three times on
@@ -1067,7 +1069,7 @@ function LoadoutScreen({ st }) {
   return html`<${Fragment}>
   <div ref=${loRef} class=${cx('lo', deck && 'lo--deck', deckIdx && (folded ? 'has-idx-folded' : 'has-idx'), deck && drawerOn && 'has-drawer')} role="dialog" aria-modal="true" aria-label=${t('干员调配')}>
     <div class="lo__bg" aria-hidden="true"></div>
-    <header class=${cx('lo-top', deck && 'lo-top--deck', deck && tab === 'loadout' && 'lo-top--official')} inert=${diyPicking}>
+    <header class=${cx('lo-top', longDeadline && 'lo-top--long-deadline', deck && 'lo-top--deck', deck && tab === 'loadout' && 'lo-top--official')} inert=${diyPicking}>
       <div class="lo-top__left">
         ${deck && tab !== 'loadout'
           ? html`<${Button} variant="ghost" size="md" icon="chevronLeft" class="lo-back" onClick=${() => setTab('loadout')} title=${t('返回干员调配')}>${t('干员调配')}<//>`

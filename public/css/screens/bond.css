@@ -340,8 +340,6 @@ button.bpop__harmony:hover { border-style: solid; color: #fff; }
   content: ''; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
   width: var(--bond-frame-size); height: var(--bond-frame-size);
   background: var(--bond-frame) center / contain no-repeat; pointer-events: none;
-  background-size: var(--bond-crop-size, contain);
-  background-position: var(--bond-crop-offset, center) var(--bond-crop-offset, center);
 }
 .bond.is-sprite .bond__core { position: relative; background: none; box-shadow: none; }
 .bond.is-sprite .bond__icon { filter: brightness(0) invert(.65); }

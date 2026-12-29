@@ -104,15 +104,20 @@ export function prepDblClickWatches(o = {}) {
 
 /**
  * A spectator has no own battlefield to protect, so one tap on another player switches the observed field directly.
- * Living players keep the two-step 「前往查看」 flow. False while that field is already on screen, for the other click of
- * a double-click, and when the row has no field (the caller still runs onWatch so its reason is toasted).
- * @param {{ self?: boolean, observe?: { direct?: boolean, canObserve?: (p:any) => { fieldId?: string }|null }|null,
+ * Living players keep the two-step 「前往查看」 flow. Two teammates can share a field. From 全景 or the opposite half the
+ * tap still picks the teammate, so the camera, bonds and journal follow them together.
+ * @param {{ self?: boolean, observe?: { direct?: boolean, sharedCamera?: { sides: Record<string,string>, layer: string }|null,
+ *   canObserve?: (p:any) => { fieldId?: string }|null }|null,
  *   watching?: string|null, player?: any, askedRecently?: boolean }} [o]
  * @returns {boolean}
  */
 export function spectatorClickWatches(o = {}) {
   if (!o.observe?.direct || o.self || o.askedRecently || !o.player) return false;
-  if (teammateFieldShown(o.watching, o.player)) return false;
+  if (teammateFieldShown(o.watching, o.player)) {
+    const camera = o.observe.sharedCamera;
+    const side = camera?.sides[o.player.playerId];
+    if (!side || side === camera.layer) return false;
+  }
   const view = (typeof o.observe.canObserve === 'function' ? o.observe.canObserve(o.player) : null) || {};
   return !!view.fieldId;
 }
@@ -478,7 +483,8 @@ function BondsFlyout({ players, myId, open, onBond = null, flyOps = null, seatBo
  *   cap?: number, uniteLocal?: Record<string, number> | null,
  *   flyOps?: Record<string, Array<{ id:string, golden?:number }>> | null, seatBonds?: Record<string, any[]> | null,
  *   onBond?: ((bondId:string, ownerId:string)=>void) | null,
- *   observe?: null | { canObserve: (p:any) => { fieldId?: string, reason?: string|null, back?: boolean }, observing: boolean, onBack: () => void },
+ *   observe?: null | { canObserve: (p:any) => { fieldId?: string, reason?: string|null, back?: boolean }, observing: boolean, onBack: () => void,
+ *     direct?: boolean, sharedCamera?: { sides: Record<string,string>, layer: string }|null },
  *   badges?: { pack: any, still?: boolean } | null }} props
  *   uniteLocal: the local 联防 replica's per-leaker counts while it is on screen (battle runner state().uniteLeft), else null
  *   badges: how the 完美连胜 / 领袖伤害 badges are drawn (ui/avatarBadges.js); null draws the CSS stand-ins
@@ -548,6 +554,7 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
       el.style.removeProperty('--fly-x0');
       return undefined;
     }
+    const journal = el.closest('.gm')?.querySelector('.gm-ai-journal');
     let frame = null;
     // The strategy is a square as tall as the shortest roster row; the window then runs from the widest roster row
     // (the 正在查看 eye badge widens it) to the 指令 column's left edge, and the two scrolling halves (bonds /
@@ -574,7 +581,13 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
         const r = tool.getBoundingClientRect();
         if (r.width > 0 && r.top < box.bottom && r.bottom > box.top && r.right > start) width = Math.min(width, Math.round(r.left - start - 8));
       }
-      el.style.setProperty('--fly-w', `${Math.max(220, width)}px`);
+      // Only the AI observer's log reserves additional space.
+      const minFly = Math.min(220, 4 * square + 12);
+      journal?.style.setProperty('--journal-left', Math.ceil(start + minFly + 8) + 'px');
+      const log = journal?.getBoundingClientRect();
+      const overlaps = log?.width && log.top < box.bottom && log.bottom > box.top && log.right > start;
+      if (overlaps) width = Math.min(width, Math.round(log.left - start - 8));
+      el.style.setProperty('--fly-w', `${Math.max(overlaps ? minFly : 220, width)}px`);
     };
     const measure = () => {
       frame = null;
@@ -591,11 +604,13 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
     const schedule = () => { if (frame == null) frame = requestAnimationFrame(measure); };
     const observer = new ResizeObserver(schedule);
     observer.observe(el);
+    if (journal) observer.observe(journal, { box: 'border-box' });
     for (const row of el.querySelectorAll('.team__row')) observer.observe(row);
     measure();
     globalThis.addEventListener('resize', schedule);
     return () => {
       observer.disconnect();
+      journal?.style.removeProperty('--journal-left');
       globalThis.removeEventListener('resize', schedule);
       if (frame != null) cancelAnimationFrame(frame);
     };
